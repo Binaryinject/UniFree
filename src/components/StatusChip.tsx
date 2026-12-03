@@ -17,6 +17,12 @@ const STATUS_MAP: Record<string, StatusStyle> = {
     fg: "#22c55e",
     pulse: true,
   },
+  elevated: {
+    key: "status.elevated",
+    dot: "#ef4444",
+    bg: "rgba(239, 68, 68, 0.14)",
+    fg: "#ef4444",
+  },
   stopped: {
     key: "status.stopped",
     dot: "#f59e0b",

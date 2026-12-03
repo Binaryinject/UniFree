@@ -4,12 +4,20 @@ use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_PIPE_CONNECTED, HANDLE};
+use windows::core::{PCWSTR, PWSTR};
+use windows::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_PIPE_CONNECTED, HANDLE, HWND,
+};
+use windows::Win32::Security::{
+    DuplicateTokenEx, GetTokenInformation, SecurityImpersonation, TokenElevation, TokenPrimary,
+    TOKEN_ACCESS_MASK, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY,
+    TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_QUERY,
+};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FlushFileBuffers, ReadFile, WriteFile, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ,
     FILE_GENERIC_WRITE, FILE_SHARE_NONE, OPEN_ALWAYS, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
@@ -21,7 +29,12 @@ use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE,
     PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
 };
-use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+use windows::Win32::System::Threading::{
+    CreateProcessWithTokenW, GetCurrentProcess, OpenProcess, OpenProcessToken, TerminateProcess,
+    CREATE_NO_WINDOW, CREATE_PROCESS_LOGON_FLAGS, PROCESS_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, STARTF_USESHOWWINDOW, STARTUPINFOW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId, SW_HIDE};
 
 use super::{log, process_frames, state_dir, user_name, VERSION_SUFFIXES};
 
@@ -282,6 +295,145 @@ pub fn probe() -> ! {
     std::process::exit(0);
 }
 
+/// 查询令牌是否处于管理员提权状态（High integrity）
+fn is_token_elevated(token: HANDLE) -> Option<bool> {
+    unsafe {
+        let mut elevation = TOKEN_ELEVATION::default();
+        let mut return_len = 0u32;
+        GetTokenInformation(
+            token,
+            TokenElevation,
+            Some(&mut elevation as *mut _ as *mut _),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut return_len,
+        )
+        .ok()
+        .map(|()| elevation.TokenIsElevated != 0)
+    }
+}
+
+/// 当前进程是否以管理员权限（提权令牌）运行
+pub fn is_current_process_elevated() -> bool {
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            return false;
+        }
+        let elevated = is_token_elevated(token).unwrap_or(false);
+        let _ = CloseHandle(token);
+        elevated
+    }
+}
+
+/// 查询指定 PID 是否处于提权状态；若无权打开句柄或令牌则返回 `None`
+pub fn is_pid_elevated(pid: u32) -> Option<bool> {
+    unsafe {
+        let proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut token = HANDLE::default();
+        let res = OpenProcessToken(proc, TOKEN_QUERY, &mut token);
+        let _ = CloseHandle(proc);
+        if res.is_err() {
+            return None;
+        }
+        let elevated = is_token_elevated(token);
+        let _ = CloseHandle(token);
+        elevated
+    }
+}
+
+fn find_shell_pid() -> Option<u32> {
+    let hwnd: HWND = unsafe { GetShellWindow() };
+    if !hwnd.0.is_null() {
+        let mut pid = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        }
+        if pid != 0 {
+            return Some(pid);
+        }
+    }
+    let mut fallback = None;
+    for_each_process(|exe, pid| {
+        if fallback.is_none() && exe.eq_ignore_ascii_case("explorer.exe") {
+            fallback = Some(pid);
+        }
+    });
+    fallback
+}
+
+/// 从提权进程中借用桌面 Shell（`explorer.exe`）的非提权主令牌拉起服务，
+/// 确保服务运行在中完整性级别（Medium Integrity），普通权限的 Unity Hub 才能连接管道。
+pub fn spawn_de_elevated(exe: &Path, arg: &str) -> Result<(), String> {
+    let shell_pid =
+        find_shell_pid().ok_or_else(|| "找不到桌面 Shell 进程 (explorer.exe)".to_string())?;
+    if is_pid_elevated(shell_pid) == Some(true) {
+        return Err("桌面 Shell 进程本身也处于提权状态，无法降权启动".to_string());
+    }
+
+    unsafe {
+        let shell_proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, shell_pid)
+            .map_err(|e| format!("打开 Shell 进程失败: {e}"))?;
+
+        let mut shell_token = HANDLE::default();
+        let open_tok = OpenProcessToken(shell_proc, TOKEN_DUPLICATE, &mut shell_token);
+        let _ = CloseHandle(shell_proc);
+        open_tok.map_err(|e| format!("获取 Shell 令牌失败: {e}"))?;
+
+        let mut primary_token = HANDLE::default();
+        let access = TOKEN_ACCESS_MASK(
+            TOKEN_QUERY.0
+                | TOKEN_DUPLICATE.0
+                | TOKEN_ASSIGN_PRIMARY.0
+                | TOKEN_ADJUST_DEFAULT.0
+                | TOKEN_ADJUST_SESSIONID.0,
+        );
+        let dup = DuplicateTokenEx(
+            shell_token,
+            access,
+            None,
+            SecurityImpersonation,
+            TokenPrimary,
+            &mut primary_token,
+        );
+        let _ = CloseHandle(shell_token);
+        dup.map_err(|e| format!("复制 Shell 主令牌失败: {e}"))?;
+
+        let exe_wide = to_wide(exe.as_os_str());
+        let cmdline = format!("\"{}\" {arg}", exe.display());
+        let mut cmdline_wide = to_wide(OsStr::new(&cmdline));
+
+        let si = STARTUPINFOW {
+            cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+            dwFlags: STARTF_USESHOWWINDOW,
+            wShowWindow: SW_HIDE.0 as u16,
+            ..Default::default()
+        };
+        let mut pi = PROCESS_INFORMATION::default();
+
+        let created = CreateProcessWithTokenW(
+            primary_token,
+            CREATE_PROCESS_LOGON_FLAGS(0),
+            PCWSTR(exe_wide.as_ptr()),
+            PWSTR(cmdline_wide.as_mut_ptr()),
+            CREATE_NO_WINDOW,
+            None,
+            None,
+            &si,
+            &mut pi,
+        );
+        let _ = CloseHandle(primary_token);
+
+        match created {
+            Ok(()) => {
+                let _ = CloseHandle(pi.hThread);
+                let _ = CloseHandle(pi.hProcess);
+                Ok(())
+            }
+            Err(e) => Err(format!("降权启动服务失败: {e}")),
+        }
+    }
+}
+
 /// 服务主入口：`unifree.exe --service`
 pub fn run() -> ! {
     let _lock = acquire_single_instance();
@@ -294,6 +446,9 @@ pub fn run() -> ! {
         "=== fake service started (pid={}) ===",
         std::process::id()
     ));
+    if is_current_process_elevated() {
+        log("WARNING: service started elevated (High integrity); ordinary-privilege Unity Hub may get ACCESS_DENIED on named pipes");
+    }
 
     let base = format!("Unity-LicenseClient-{}", user_name());
     for suffix in VERSION_SUFFIXES {
@@ -308,6 +463,7 @@ pub fn run() -> ! {
     thread::sleep(Duration::from_millis(400));
     let stop_file = state_dir().join("fake-guard.stop");
     let mut seen: HashSet<u32> = HashSet::new();
+    let mut ticks = 0u32;
 
     loop {
         if stop_file.exists() {
@@ -315,7 +471,10 @@ pub fn run() -> ! {
             log("stop signal received, exiting");
             std::process::exit(0);
         }
-        kill_real_clients(&mut seen);
-        thread::sleep(Duration::from_secs(5));
+        if ticks % 10 == 0 {
+            kill_real_clients(&mut seen);
+        }
+        ticks = ticks.wrapping_add(1);
+        thread::sleep(Duration::from_millis(500));
     }
 }

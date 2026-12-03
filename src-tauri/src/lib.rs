@@ -12,6 +12,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             commands::get_fake_guard_status,
+            commands::is_service_elevated,
             commands::install_fake_guard,
             commands::uninstall_fake_guard,
             commands::detect_legacy_upgrade,

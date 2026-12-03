@@ -22,7 +22,10 @@ pub use macos::{
     kill_processes_by_name, kill_processes_by_name_force, probe, process_exists_by_name, run,
 };
 #[cfg(windows)]
-pub use windows::{kill_processes_by_name, probe, run};
+pub use windows::{
+    is_current_process_elevated, is_pid_elevated, kill_processes_by_name, probe, run,
+    spawn_de_elevated,
+};
 
 #[cfg(all(not(windows), not(target_os = "macos")))]
 pub fn kill_processes_by_name(_name: &str) -> usize {

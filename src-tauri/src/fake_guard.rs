@@ -103,6 +103,32 @@ pub fn status() -> String {
     }
 }
 
+/// 运行中的服务是否处于管理员提权状态（仅 Windows 有效；提权服务会拒绝普通权限 Unity Hub 的命名管道连接）
+pub fn service_elevated() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        if !service_running() {
+            return false;
+        }
+        let Ok(text) = fs::read_to_string(guard_dir().join("service.pid")) else {
+            return false;
+        };
+        let Ok(pid) = text.trim().parse::<u32>() else {
+            return false;
+        };
+        match crate::fake_service::is_pid_elevated(pid) {
+            Some(elevated) => elevated,
+            // 无法查询令牌（通常说明目标进程完整性级别高于当前普通进程）
+            None => !crate::fake_service::is_current_process_elevated(),
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
 fn service_lock_path() -> PathBuf {
     guard_dir().join("service.lock")
 }
@@ -305,7 +331,7 @@ fn stop_service() -> bool {
         return true;
     }
     let _ = fs::write(dir.join("fake-guard.stop"), "1");
-    for _ in 0..25 {
+    for _ in 0..30 {
         sleep(Duration::from_millis(200));
         if !service_running() {
             let _ = fs::remove_file(dir.join("fake-guard.stop"));
@@ -342,11 +368,15 @@ fn start_service() -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         let exe = exe_path()?;
-        let mut cmd = Command::new(&exe);
-        cmd.arg("--service");
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        cmd.spawn()
-            .map_err(|e| format!("启动许可服务失败: {e}"))?;
+        if crate::fake_service::is_current_process_elevated() {
+            crate::fake_service::spawn_de_elevated(&exe, "--service")?;
+        } else {
+            let mut cmd = Command::new(&exe);
+            cmd.arg("--service");
+            cmd.creation_flags(CREATE_NO_WINDOW);
+            cmd.spawn()
+                .map_err(|e| format!("启动许可服务失败: {e}"))?;
+        }
 
         for _ in 0..20 {
             sleep(Duration::from_millis(150));
@@ -447,6 +477,9 @@ pub fn install() -> Result<String, String> {
             "%APPDATA%\\UnityHub\\fake-service.log"
         };
         return Err(format!("许可服务没能启动，请查看 {log_hint}"));
+    }
+    if service_elevated() {
+        return Err("许可服务以管理员权限运行，普通权限的 Unity Hub 将无法连接，请以普通权限重启 UniFree 后再启用服务".into());
     }
     Ok("许可服务已启用：已设置登录自启并启动本地服务".into())
 }

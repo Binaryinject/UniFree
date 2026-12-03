@@ -29,10 +29,14 @@
     "restore_hint": "从 2.x 升级上来？可一键还原旧版 Hub 与编辑器补丁",
     "restore_editors": "还原旧版补丁",
     "restoring": "正在还原...",
-    "unsupported_desc": "当前平台暂未支持本地许可服务（目前支持 Windows 与 macOS）。"
+    "unsupported_desc": "当前平台暂未支持本地许可服务（目前支持 Windows 与 macOS）。",
+    "elevated_warning": "当前本地许可服务正以管理员权限运行，普通权限的 Unity Hub 将无法连接管道并显示未激活。",
+    "restart_normal": "降权重启",
+    "auto_fixing_elevated": "检测到本地许可服务处于管理员权限，正在自动降权重启..."
   },
   "status": {
     "running": "运行中",
+    "elevated": "权限过高",
     "stopped": "已停止",
     "not_installed": "未启用",
     "unsupported": "不支持"

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -26,14 +26,52 @@ export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange, 
   const [disableUpdate, setDisableUpdate] = useState(false);
   const [configBusy, setConfigBusy] = useState(false);
   const [guardStatus, setGuardStatus] = useState<string>("not_installed");
+  const [serviceElevated, setServiceElevated] = useState(false);
   const [guardBusy, setGuardBusy] = useState(false);
   const [restoringAll, setRestoringAll] = useState(false);
+  const autoFixedElevatedRef = useRef(false);
+
+  const refreshGuard = useCallback(async () => {
+    try {
+      const [s, elevated] = await Promise.all([
+        invoke<string>("get_fake_guard_status"),
+        invoke<boolean>("is_service_elevated"),
+      ]);
+      setGuardStatus(s);
+      setServiceElevated(s === "running" && elevated);
+      return { status: s, elevated: s === "running" && elevated };
+    } catch {
+      setGuardStatus("not_installed");
+      setServiceElevated(false);
+      return { status: "not_installed", elevated: false };
+    }
+  }, []);
+
+  const restartService = useCallback(async () => {
+    setGuardBusy(true);
+    try {
+      const msg = await invoke<string>("install_fake_guard");
+      addLog("success", msg);
+    } catch (e) {
+      addLog("error", `${e}`);
+    } finally {
+      await refreshGuard();
+      setGuardBusy(false);
+    }
+  }, [addLog, refreshGuard]);
 
   useEffect(() => {
     void loadHubPath();
     void loadHubConfig();
-    void refreshGuard();
-  }, [guardRefreshKey]);
+    void (async () => {
+      const res = await refreshGuard();
+      if (!isMac && res.elevated && !autoFixedElevatedRef.current) {
+        autoFixedElevatedRef.current = true;
+        addLog("warn", t("guard.auto_fixing_elevated"));
+        await restartService();
+      }
+    })();
+  }, [guardRefreshKey, refreshGuard, restartService, addLog, t]);
 
   async function loadHubConfig() {
     try {
@@ -61,26 +99,8 @@ export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange, 
     }
   }
 
-  async function refreshGuard() {
-    try {
-      const s = await invoke<string>("get_fake_guard_status");
-      setGuardStatus(s);
-    } catch {
-      setGuardStatus("not_installed");
-    }
-  }
-
   async function handleInstallGuard() {
-    setGuardBusy(true);
-    try {
-      const msg = await invoke<string>("install_fake_guard");
-      addLog("success", msg);
-    } catch (e) {
-      addLog("error", `${e}`);
-    } finally {
-      await refreshGuard();
-      setGuardBusy(false);
-    }
+    await restartService();
   }
 
   async function handleUninstallGuard() {
@@ -147,6 +167,26 @@ export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange, 
 
   return (
     <Box className="tab-content">
+      {!isMac && serviceElevated && (
+        <Alert
+          severity="error"
+          icon={<Warning size={18} />}
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              disabled={guardBusy}
+              onClick={handleInstallGuard}
+            >
+              {t("guard.restart_normal")}
+            </Button>
+          }
+          sx={{ py: 0.25 }}
+        >
+          {t("guard.elevated_warning")}
+        </Alert>
+      )}
+
       {!isMac && !isAdmin && (
         <Alert
           severity="warning"
@@ -190,8 +230,12 @@ export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange, 
                 alignItems: "center",
                 justifyContent: "center",
                 flexShrink: 0,
-                bgcolor: isRunning ? "rgba(34, 197, 94, 0.14)" : "rgba(59, 130, 246, 0.12)",
-                color: isRunning ? "#22c55e" : "primary.main",
+                bgcolor: serviceElevated
+                  ? "rgba(239, 68, 68, 0.14)"
+                  : isRunning
+                    ? "rgba(34, 197, 94, 0.14)"
+                    : "rgba(59, 130, 246, 0.12)",
+                color: serviceElevated ? "#ef4444" : isRunning ? "#22c55e" : "primary.main",
               }}
             >
               <ShieldCheck size={20} weight="duotone" />
@@ -201,7 +245,7 @@ export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange, 
                 <Typography variant="subtitle1" fontWeight={600} lineHeight={1.25}>
                   {t("guard.title")}
                 </Typography>
-                <StatusChip status={guardStatus} />
+                <StatusChip status={serviceElevated ? "elevated" : guardStatus} />
               </Box>
               <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.35 }}>
                 {isUnsupported ? t("guard.unsupported_desc") : t("guard.desc")}

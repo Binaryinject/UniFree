@@ -29,10 +29,14 @@
     "restore_hint": "Upgrading from 2.x? Restore legacy Hub & Editor patches in one click",
     "restore_editors": "Restore legacy patches",
     "restoring": "Restoring...",
-    "unsupported_desc": "The local license service is not supported on this platform yet (Windows and macOS are supported)."
+    "unsupported_desc": "The local license service is not supported on this platform yet (Windows and macOS are supported).",
+    "elevated_warning": "The local license service is running elevated (Administrator), so ordinary Unity Hub cannot connect to its pipes.",
+    "restart_normal": "Restart normal",
+    "auto_fixing_elevated": "Detected elevated license service; automatically restarting without elevation..."
   },
   "status": {
     "running": "Running",
+    "elevated": "Elevated",
     "stopped": "Stopped",
     "not_installed": "Off",
     "unsupported": "Unsupported"

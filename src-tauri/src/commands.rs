@@ -20,6 +20,12 @@ pub fn get_fake_guard_status() -> String {
     fake_guard::status()
 }
 
+/// 运行中的许可服务是否处于管理员提权状态（仅 Windows 有意义）
+#[command]
+pub fn is_service_elevated() -> bool {
+    fake_guard::service_elevated()
+}
+
 // 下面这几个命令会等待进程退出或调用系统工具，统一走 spawn_blocking，
 // 避免阻塞 Tauri 主线程导致窗口无响应。
 
