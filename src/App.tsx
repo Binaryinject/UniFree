@@ -6,6 +6,7 @@ import {
   ThemeProvider, createTheme, CssBaseline, Box, Tabs, Tab,
   IconButton, Tooltip, Dialog, DialogTitle, DialogContent,
   DialogActions, Button, Typography, LinearProgress, CircularProgress, Collapse,
+  Snackbar, Alert,
 } from "@mui/material";
 import {
   ShieldCheck, Info, Sun, Moon, Monitor,
@@ -14,10 +15,8 @@ import {
 import LogPanel from "./components/LogPanel";
 import i18n, { LANG_STORAGE_KEY } from "./i18n";
 
-// 按 Tab 懒加载，减小首屏 bundle，切换 Tab 时才加载对应模块
 const HubTab = lazy(() => import("./components/HubTab"));
 const AboutTab = lazy(() => import("./components/AboutTab"));
-// 仅在显示更新日志时按需加载 markdown 渲染器
 const ReactMarkdown = lazy(() => import("react-markdown"));
 
 export interface LogEntry {
@@ -35,13 +34,28 @@ function getSystemTheme(): "light" | "dark" {
 function baseThemeOptions() {
   return {
     typography: {
-      fontFamily: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+      fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "Segoe UI", sans-serif',
       fontSize: 13,
     },
-    shape: { borderRadius: 8 },
+    shape: { borderRadius: 10 },
     components: {
-      MuiTab: { styleOverrides: { root: { minHeight: 36, textTransform: "none", fontSize: 13 } } },
-      MuiButton: { styleOverrides: { root: { textTransform: "none" } } },
+      MuiPaper: {
+        styleOverrides: {
+          outlined: {
+            borderRadius: 12,
+          },
+        },
+      },
+      MuiTab: {
+        styleOverrides: {
+          root: { minHeight: 42, textTransform: "none", fontSize: 13, fontWeight: 500 },
+        },
+      },
+      MuiButton: {
+        styleOverrides: {
+          root: { textTransform: "none", borderRadius: 8, fontWeight: 500 },
+        },
+      },
     },
   };
 }
@@ -50,9 +64,9 @@ const lightTheme = createTheme({
   ...baseThemeOptions(),
   palette: {
     mode: "light",
-    primary: { main: "#1976d2" },
-    background: { default: "#f5f5f5", paper: "#ffffff" },
-    divider: "#e0e0e0",
+    primary: { main: "#2563eb" },
+    background: { default: "#f4f6f9", paper: "#ffffff" },
+    divider: "rgba(15, 23, 42, 0.08)",
   },
 });
 
@@ -60,16 +74,16 @@ const darkTheme = createTheme({
   ...baseThemeOptions(),
   palette: {
     mode: "dark",
-    primary: { main: "#90caf9" },
-    background: { default: "#121212", paper: "#1e1e1e" },
-    divider: "#333333",
+    primary: { main: "#60a5fa" },
+    background: { default: "#111318", paper: "#181b22" },
+    divider: "rgba(255, 255, 255, 0.08)",
   },
 });
 
 function TabLoadingFallback() {
   return (
     <Box sx={{ display: "flex", justifyContent: "center", alignItems: "center", py: 6 }}>
-      <CircularProgress size={28} />
+      <CircularProgress size={24} />
     </Box>
   );
 }
@@ -78,6 +92,11 @@ export default function App() {
   const { t } = useTranslation();
   const [tab, setTab] = useState(0);
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [toast, setToast] = useState<{ open: boolean; level: LogEntry["level"]; message: string }>({
+    open: false,
+    level: "info",
+    message: "",
+  });
   const [themeMode, setThemeMode] = useState<ThemeMode>("system");
   const [systemDark, setSystemDark] = useState(getSystemTheme() === "dark");
   const [lang, setLang] = useState<string>(() => (i18n.language.startsWith("zh") ? "zh" : "en"));
@@ -114,36 +133,22 @@ export default function App() {
 
   const themeLabel = themeMode === "system" ? "System" : themeMode === "light" ? "Light" : "Dark";
 
-  const addLog = useCallback(
-    (level: LogEntry["level"], message: string) => {
-      setLogs((prev) => [...prev, { time: new Date().toLocaleTimeString(), level, message }]);
-    },
-    []
-  );
+  const addLog = useCallback((level: LogEntry["level"], message: string) => {
+    setLogs((prev) => [...prev, { time: new Date().toLocaleTimeString(), level, message }]);
+    setToast({ open: true, level, message });
+  }, []);
 
   const clearLogs = useCallback(() => setLogs([]), []);
 
-  // Auto-update state
   const [updateInfo, setUpdateInfo] = useState<{ version: string; downloadUrl: string; fileName: string; body: string } | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [changelogOpen, setChangelogOpen] = useState(false);
-  // 共用状态 - 立即初始化，不等待后端
   const [hubStatus, setHubStatus] = useState<string>("unknown");
-  const [isAdmin, setIsAdmin] = useState(true); // 默认假设是管理员
-
-  // 从旧版本（改 Unity 二进制那套）升级上来时的迁移
+  const [isAdmin, setIsAdmin] = useState(true);
   const [legacy, setLegacy] = useState<{ flags: string[]; patchedEditors: string[] } | null>(null);
   const [migrating, setMigrating] = useState(false);
   const [guardRefreshKey, setGuardRefreshKey] = useState(0);
-
-  // 异步检查状态，不阻塞UI
-  useEffect(() => {
-    checkAdminStatus();
-    checkHubStatus();
-    checkForUpdate();
-    void detectLegacy();
-  }, []);
 
   const detectLegacy = useCallback(async () => {
     try {
@@ -175,6 +180,33 @@ export default function App() {
       console.error("Update check failed:", e);
     }
   }, []);
+
+  const checkHubStatus = useCallback(async () => {
+    try {
+      const status = await invoke<string>("get_hub_install_status");
+      setHubStatus(status);
+      return status;
+    } catch (e) {
+      console.error("Hub check failed:", e);
+      return null;
+    }
+  }, []);
+
+  const checkAdminStatus = useCallback(async () => {
+    try {
+      const admin = await invoke<boolean>("check_admin");
+      setIsAdmin(admin);
+    } catch (e) {
+      console.error("Admin check failed:", e);
+    }
+  }, []);
+
+  useEffect(() => {
+    void checkAdminStatus();
+    void checkHubStatus();
+    void checkForUpdate();
+    void detectLegacy();
+  }, [checkAdminStatus, checkHubStatus, checkForUpdate, detectLegacy]);
 
   const handleDownloadUpdate = useCallback(async () => {
     if (!updateInfo) return;
@@ -209,34 +241,14 @@ export default function App() {
     }
   }, []);
 
-  const checkHubStatus = useCallback(async () => {
-    try {
-      const status = await invoke<string>("get_hub_install_status");
-      setHubStatus(status);
-      return status;
-    } catch (e) {
-      console.error("Hub check failed:", e);
-      return null;
-    }
-  }, []);
-
-  const checkAdminStatus = useCallback(async () => {
-    try {
-      const admin = await invoke<boolean>("check_admin");
-      setIsAdmin(admin);
-    } catch (e) {
-      console.error("Admin check failed:", e);
-    }
-  }, []);
-
   const runMigration = useCallback(async () => {
     setMigrating(true);
     try {
       const restored = await invoke<string>("restore_all_editors");
-      addLog("info", restored);
+      addLog(restored.includes("失败") ? "warn" : "info", restored);
       const removed = await invoke<string[]>("cleanup_legacy_files");
       if (removed.length > 0) {
-        addLog("info", `已清理旧方案残留 ${removed.length} 项`);
+        addLog("info", t("log.legacy_cleaned", { count: removed.length }));
       }
       const msg = await invoke<string>("install_fake_guard");
       addLog("success", msg);
@@ -248,34 +260,43 @@ export default function App() {
       setGuardRefreshKey((k) => k + 1);
       void checkHubStatus();
     }
-  }, [addLog, checkHubStatus]);
+  }, [addLog, checkHubStatus, t]);
+
+  const toastSeverity = toast.level === "warn" ? "warning" : toast.level;
 
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
       <Box className="app-container">
-        <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: 1, borderColor: "divider", px: 1 }}>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            borderBottom: 1,
+            borderColor: "divider",
+            bgcolor: "background.paper",
+            px: 1.5,
+          }}
+        >
           <Tabs value={tab} onChange={(_, v) => setTab(v)}>
             <Tab icon={<ShieldCheck size={16} />} label={t("tabs.service")} iconPosition="start" />
             <Tab icon={<Info size={16} />} label={t("tabs.about")} iconPosition="start" />
           </Tabs>
-          <Box sx={{ display: "flex", alignItems: "center" }}>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 0.25 }}>
             <Tooltip title={lang === "zh" ? "Switch to English" : "切换为中文"}>
-              <IconButton
-                onClick={toggleLanguage}
-                size="small"
-                sx={{ mr: 0.5, fontSize: 12, fontWeight: 600, width: 30 }}
-              >
+              <IconButton onClick={toggleLanguage} size="small" sx={{ fontSize: 12, fontWeight: 600, width: 30, height: 30 }}>
                 {lang === "zh" ? "中" : "EN"}
               </IconButton>
             </Tooltip>
             <Tooltip title={themeLabel}>
-              <IconButton onClick={cycleTheme} size="small" sx={{ mr: 1 }}>
+              <IconButton onClick={cycleTheme} size="small" sx={{ width: 30, height: 30 }}>
                 {themeIcon}
               </IconButton>
             </Tooltip>
           </Box>
         </Box>
+
         <Box className="tab-body">
           <Suspense fallback={<TabLoadingFallback />}>
             {tab === 0 && (
@@ -290,8 +311,27 @@ export default function App() {
             {tab === 1 && <AboutTab />}
           </Suspense>
         </Box>
+
         <LogPanel logs={logs} clearLogs={clearLogs} />
       </Box>
+
+      {/* 即时操作 Toast */}
+      <Snackbar
+        open={toast.open}
+        autoHideDuration={toast.level === "error" || toast.level === "warn" ? 5500 : 3000}
+        onClose={() => setToast((prev) => ({ ...prev, open: false }))}
+        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+        sx={{ mb: 4.5 }}
+      >
+        <Alert
+          severity={toastSeverity}
+          variant="filled"
+          onClose={() => setToast((prev) => ({ ...prev, open: false }))}
+          sx={{ maxWidth: 520, borderRadius: 2, fontSize: 12.5, py: 0.4 }}
+        >
+          {toast.message}
+        </Alert>
+      </Snackbar>
 
       <Dialog open={!!legacy} maxWidth="sm" fullWidth>
         <DialogTitle sx={{ display: "flex", alignItems: "center", gap: 1 }}>

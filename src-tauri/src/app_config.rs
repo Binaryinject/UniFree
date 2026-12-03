@@ -78,18 +78,3 @@ pub fn reset_hub_install_path() -> Result<(), String> {
 pub fn get_editor_scan_paths() -> Vec<String> {
     load().editor_scan_paths
 }
-
-pub fn add_editor_scan_path(path: &str) -> Result<(), String> {
-    let mut config = load();
-    if !config.editor_scan_paths.iter().any(|p| p.eq_ignore_ascii_case(path)) {
-        config.editor_scan_paths.push(path.to_string());
-        save(&config)?;
-    }
-    Ok(())
-}
-
-pub fn remove_editor_scan_path(path: &str) -> Result<(), String> {
-    let mut config = load();
-    config.editor_scan_paths.retain(|p| !p.eq_ignore_ascii_case(path));
-    save(&config)
-}

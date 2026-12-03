@@ -13,16 +13,9 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
-tauri-plugin-process = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-asar = "0.3"
 dirs = "5"
-alf-generator = { path = "../crates/alf-generator" }
-rsa = { version = "0.10.0-rc.18", features = ["sha1"] }
-sha1 = "0.11"
-rand = "0.10"
-base64 = "0.22"
 reqwest = { version = "0.12", features = ["json", "stream"] }
 tokio = { version = "1", features = ["fs", "io-util"] }
 futures-util = "0.3"
@@ -31,15 +24,10 @@ futures-util = "0.3"
 windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_Security",
-    "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
     "Win32_System_Pipes",
     "Win32_System_Threading",
     "Win32_System_Diagnostics_ToolHelp",
-    "Win32_System_IO",
-    "Win32_UI_WindowsAndMessaging",
-    "Win32_UI_Input_KeyboardAndMouse",
-    "Win32_UI_Controls",
 ] }
 
 [target.'cfg(not(windows))'.dependencies]

@@ -29,10 +29,10 @@
     "windows": [
       {
         "title": "UniFree v3.0.0",
-        "width": 680,
-        "height": 660,
-        "minWidth": 640,
-        "minHeight": 620,
+        "width": 640,
+        "height": 540,
+        "minWidth": 580,
+        "minHeight": 500,
         "resizable": true,
         "center": true
       }

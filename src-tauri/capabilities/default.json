@@ -6,9 +6,6 @@
     "core:default",
     "dialog:default",
     "dialog:allow-open",
-    "dialog:allow-ask",
-    "process:default",
-    "process:allow-exit",
-    "process:allow-restart"
+    "dialog:allow-ask"
   ]
 }

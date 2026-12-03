@@ -1,33 +1,79 @@
-import { Chip } from "@mui/material";
+import { Box, Typography } from "@mui/material";
 import { useTranslation } from "react-i18next";
 
-type StatusColor = "success" | "info" | "default" | "warning";
+interface StatusStyle {
+  key: string;
+  dot: string;
+  bg: string;
+  fg: string;
+  pulse?: boolean;
+}
 
-const STATUS_MAP: Record<string, { color: StatusColor; key: string }> = {
-  patched: { color: "success", key: "status.patched" },
-  authorized: { color: "success", key: "status.authorized" },
-  original: { color: "info", key: "status.original" },
-  unauthorized: { color: "info", key: "status.unauthorized" },
-  not_found: { color: "default", key: "status.not_found" },
-  unknown: { color: "default", key: "status.unknown" },
-  mismatch: { color: "warning", key: "status.mismatch" },
-  missing_signature: { color: "warning", key: "status.missing_signature" },
-  patched_no_backup: { color: "warning", key: "status.patched_no_backup" },
-  partial: { color: "warning", key: "status.partial" },
-  running: { color: "success", key: "status.running" },
-  stopped: { color: "warning", key: "status.stopped" },
-  not_installed: { color: "info", key: "status.not_installed" },
-  unsupported: { color: "default", key: "status.unsupported" },
+const STATUS_MAP: Record<string, StatusStyle> = {
+  running: {
+    key: "status.running",
+    dot: "#22c55e",
+    bg: "rgba(34, 197, 94, 0.14)",
+    fg: "#22c55e",
+    pulse: true,
+  },
+  stopped: {
+    key: "status.stopped",
+    dot: "#f59e0b",
+    bg: "rgba(245, 158, 11, 0.14)",
+    fg: "#f59e0b",
+  },
+  not_installed: {
+    key: "status.not_installed",
+    dot: "#94a3b8",
+    bg: "rgba(148, 163, 184, 0.14)",
+    fg: "#94a3b8",
+  },
+  unsupported: {
+    key: "status.unsupported",
+    dot: "#94a3b8",
+    bg: "rgba(148, 163, 184, 0.14)",
+    fg: "#94a3b8",
+  },
 };
 
 interface Props {
   status: string;
-  variant?: "outlined" | "filled";
-  sx?: object;
 }
 
-export default function StatusChip({ status, variant = "outlined", sx }: Props) {
+export default function StatusChip({ status }: Props) {
   const { t } = useTranslation();
-  const entry = STATUS_MAP[status] ?? STATUS_MAP.unknown;
-  return <Chip size="small" color={entry.color} label={t(entry.key)} variant={variant} sx={sx} />;
+  const entry = STATUS_MAP[status] ?? STATUS_MAP.not_installed;
+
+  return (
+    <Box
+      component="span"
+      sx={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 0.75,
+        px: 1.1,
+        py: 0.3,
+        borderRadius: 99,
+        bgcolor: entry.bg,
+        color: entry.fg,
+        lineHeight: 1,
+      }}
+    >
+      <Box
+        component="span"
+        className={entry.pulse ? "status-dot-pulse" : undefined}
+        sx={{
+          width: 6,
+          height: 6,
+          borderRadius: "50%",
+          bgcolor: entry.dot,
+          flexShrink: 0,
+        }}
+      />
+      <Typography component="span" sx={{ fontSize: 11.5, fontWeight: 600, color: "inherit" }}>
+        {t(entry.key)}
+      </Typography>
+    </Box>
+  );
 }

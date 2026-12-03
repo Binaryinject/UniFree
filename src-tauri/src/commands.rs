@@ -1,57 +1,27 @@
-use serde::Serialize;
 use tauri::command;
 use tauri::AppHandle;
 
 use crate::app_config;
 use crate::fake_guard;
 use crate::hub_config;
-use crate::process_util;
 use crate::scanner;
 use crate::updater;
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
-#[derive(Serialize)]
-pub struct EditorInfo {
-    pub version: String,
-    pub path: String,
-    pub dll_path: String,
-    pub dll_status: String,
-    pub product_name: String,
-    pub architecture: String,
-}
-
-/// 前端用于按平台选择进程名 / 文案
-#[command]
-pub fn get_platform() -> String {
-    if cfg!(target_os = "macos") {
-        "macos".into()
-    } else if cfg!(target_os = "windows") {
-        "windows".into()
-    } else {
-        "linux".into()
-    }
-}
-
-/// 扫描到的编辑器（"还原所有补丁" 等场景展示用）
-#[command]
-pub fn scan_unity_editors() -> Vec<EditorInfo> {
-    scanner::scan_installed_editors()
-}
-
 // ---------------------------------------------------------------------------
-// 假 licensing client —— 当前唯一方案
+// 本地许可服务 —— 当前唯一方案
 // ---------------------------------------------------------------------------
 
-/// 状态：not_installed / stopped / running
+/// 状态：unsupported / not_installed / stopped / running
 #[command]
 pub fn get_fake_guard_status() -> String {
     fake_guard::status()
 }
 
-// 下面这几个都会调 PowerShell 并 sleep，必须走 spawn_blocking：
-// Tauri 的同步 command 在主线程执行，阻塞会让窗口变成"未响应"（卡在"处理中…"）。
+// 下面这几个命令会等待进程退出或调用系统工具，统一走 spawn_blocking，
+// 避免阻塞 Tauri 主线程导致窗口无响应。
 
 #[command]
 pub async fn install_fake_guard() -> Result<String, String> {
@@ -73,7 +43,7 @@ pub fn detect_legacy_upgrade() -> String {
     fake_guard::legacy_report()
 }
 
-/// 还原所有被补丁过的编辑器 licensing client
+/// 还原所有被补丁过的 Unity Hub 与编辑器
 #[command]
 pub async fn restore_all_editors() -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(fake_guard::restore_all_editors)
@@ -89,20 +59,9 @@ pub async fn cleanup_legacy_files() -> Vec<String> {
         .unwrap_or_default()
 }
 
-#[command]
-pub fn is_hub4_installed() -> bool {
-    fake_guard::is_hub4()
-}
-
 // ---------------------------------------------------------------------------
 // Hub 行为开关（与许可无关）：免登录 / 禁用自动更新
 // ---------------------------------------------------------------------------
-
-/// `patched` / `partial` / `original` / `not_found` / `unknown`
-#[command]
-pub fn get_hub_config_status() -> String {
-    hub_config::status()
-}
 
 /// 当前开关值：(免登录, 禁用自动更新)
 #[command]
@@ -116,63 +75,8 @@ pub fn apply_hub_config(disable_signin: bool, disable_update: bool) -> Result<St
 }
 
 // ---------------------------------------------------------------------------
-// 进程 / 启动
+// 系统与浏览器
 // ---------------------------------------------------------------------------
-
-#[command]
-pub fn check_process(name: String) -> bool {
-    process_util::check_process_running(&name)
-}
-
-#[command]
-pub fn kill_process(name: String) -> Result<(), String> {
-    process_util::kill_process(&name)
-}
-
-#[command]
-pub fn launch_hub() -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        let app = scanner::hub_install_dir();
-        if !app.exists() {
-            return Err("Unity Hub.app not found".into());
-        }
-        std::process::Command::new("open")
-            .arg(&app)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        let exe = scanner::hub_install_dir().join("Unity Hub.exe");
-        if !exe.exists() {
-            return Err(format!("Unity Hub.exe not found: {}", exe.display()));
-        }
-        // 4.x 是 MSIX 包，直接起 exe 会丢包身份；优先走 AppsFolder
-        let info = std::fs::read_to_string(scanner::hub_app_data().join("hubInfo.json")).unwrap_or_default();
-        let is_packaged = info.contains("WindowsApps");
-        if is_packaged {
-            std::process::Command::new("explorer.exe")
-                .arg("shell:AppsFolder\\UnityTechnologies.UnityHub_2vrhnee42bhxm!UnityHub")
-                .creation_flags(0x0800_0000)
-                .spawn()
-                .map_err(|e| e.to_string())?;
-        } else {
-            std::process::Command::new(&exe)
-                .creation_flags(0x0800_0000)
-                .spawn()
-                .map_err(|e| e.to_string())?;
-        }
-        Ok(())
-    }
-
-    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-    {
-        Err("unsupported platform".into())
-    }
-}
 
 #[command]
 pub fn open_browser(url: String) -> Result<(), String> {
@@ -186,24 +90,28 @@ pub fn open_browser(url: String) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open").arg(&url).spawn().map_err(|e| e.to_string())?;
+        std::process::Command::new("open")
+            .arg(&url)
+            .spawn()
+            .map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "linux")]
     {
-        std::process::Command::new("xdg-open").arg(&url).spawn().map_err(|e| e.to_string())?;
+        std::process::Command::new("xdg-open")
+            .arg(&url)
+            .spawn()
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// 管理员
-// ---------------------------------------------------------------------------
 
 #[command]
 pub fn check_admin() -> bool {
     #[cfg(target_os = "windows")]
     {
-        use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+        use windows::Win32::Security::{
+            GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+        };
         use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
         unsafe {
@@ -346,41 +254,6 @@ pub fn reset_hub_path() -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------------
-// 编辑器扫描路径
-// ---------------------------------------------------------------------------
-
-#[command]
-pub fn get_editor_scan_paths() -> Vec<String> {
-    app_config::get_editor_scan_paths()
-}
-
-#[command]
-pub async fn add_editor_scan_path(app: tauri::AppHandle) -> Result<String, String> {
-    use tauri_plugin_dialog::{DialogExt, FilePath};
-
-    let folder = app
-        .dialog()
-        .file()
-        .set_title("Select Unity Editor Directory")
-        .blocking_pick_folder()
-        .ok_or("No folder selected")?;
-
-    let path = match folder {
-        FilePath::Path(p) => p,
-        _ => return Err("Invalid path".into()),
-    };
-
-    let path_str = path.to_string_lossy().to_string();
-    app_config::add_editor_scan_path(&path_str)?;
-    Ok(path_str)
-}
-
-#[command]
-pub fn remove_editor_scan_path(path: String) -> Result<(), String> {
-    app_config::remove_editor_scan_path(&path)
-}
-
-// ---------------------------------------------------------------------------
 // 自动更新
 // ---------------------------------------------------------------------------
 
@@ -391,7 +264,11 @@ pub async fn check_update() -> Result<Option<updater::UpdateInfo>, String> {
 }
 
 #[command]
-pub async fn download_update(app: AppHandle, download_url: String, file_name: String) -> Result<(), String> {
+pub async fn download_update(
+    app: AppHandle,
+    download_url: String,
+    file_name: String,
+) -> Result<(), String> {
     updater::download_and_install(app, &download_url, &file_name).await
 }
 
