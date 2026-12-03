@@ -10,8 +10,8 @@
 3.0.0 直接用本地服务冒充 Unity 的 licensing client：
 
 ```
-Unity Hub / 编辑器  ──命名管道──>  unifree.exe --service（常驻进程）
-                                   自己回答 Handshake 和 Entitlement 查询
+Unity Hub / 编辑器  ──命名管道 (Win) / Unix Socket (macOS)──>  unifree --service（常驻进程）
+                                                                自己回答 Handshake 和 Entitlement 查询
 ```
 
 | | 2.x 打补丁 | 3.0.0 假 client |
@@ -28,19 +28,19 @@ Unity Hub / 编辑器  ──命名管道──>  unifree.exe --service（常驻
 
 - **许可服务** - 本地进程冒充 licensing client，Hub 与编辑器通用，免 ULF
 - **覆盖 2020 ~ 6000** - 协议 1.12 → 1.19 一套实现通吃
-- **免登录** - 写 `hubConfig.json`，不强制登录也能进项目
+- **免登录** - 写入 Hub `Settings` 与 `hubConfig.json`，不被云端刷新覆盖，不强制登录也能进项目
 - **屏蔽升级** - 禁止 Hub 自动检查更新
-- **自动迁移** - 从 2.x 升上来会检测旧补丁并一键还原 + 启用新方案
+- **自动迁移** - 从 2.x 升上来会检测旧版 Hub 与编辑器补丁，一键还原 + 启用新方案
 - **零运行时依赖** - 服务内嵌在程序自身，不需要 PowerShell / Node / VBS
-- **现代化界面** - Tauri 2.0 + React + Material-UI
+- **现代化界面** - Tauri 2.0 + React + Material-UI（Toast 即时反馈 + 可折叠日志抽屉）
 - **多语言** - 中文 & 英文
 
 ## 快速开始
 
-1. 从 [Releases](https://github.com/Binaryinject/UniFree/releases) 下载最新版
-2. 直接双击 `unifree.exe`（**不需要管理员**）
-3. 进入 **许可服务** 选项卡 → 点 **"启用"**
-4. 按需拨动 **免登录** / **屏蔽升级**，开关即时生效，无需确认
+1. 从 [Releases](https://github.com/Binaryinject/UniFree/releases) 下载最新版（Windows 选 `*-setup.exe`，Apple Silicon macOS 选 `*_aarch64.dmg`）
+2. 启动 **UniFree**（**不需要管理员**；macOS 建议先将 `UniFree.app` 拖入 `/Applications`）
+3. 进入 **许可服务** 选项卡 → 点 **"启用服务"**
+4. 按需拨动 **免登录** / **屏蔽升级**，开关即时生效（重启 Unity Hub 生效）
 5. 打开 Unity Hub 即可看到已授权
 
 启用后服务会注册登录自启，开机自动在后台运行，Hub 启动前它已经在监听 IPC 通道了：
@@ -49,16 +49,17 @@ Unity Hub / 编辑器  ──命名管道──>  unifree.exe --service（常驻
 - **macOS**：`~/Library/LaunchAgents/com.binaryinject.unifree.license-service.plist`
 
 > 从 2.x 升级：启动后会弹「检测到旧版补丁」，点"还原并启用"即可。
-> 它会还原被补丁过的编辑器 client、清理旧方案目录、再启用新方案。
-> 这一步需要管理员权限（要写 `Program Files`）。
+> 它会还原被补丁过的 Unity Hub 与编辑器文件、清理旧方案目录、再启用新方案。
+> Windows 还原 `Program Files` 下文件需要管理员权限；macOS 若还原 `Unity Hub.app` 被系统拦截，
+> 在「系统设置 → 隐私与安全性 → App 管理」开启 **UniFree** 后重试即可。
 
 ## 实测覆盖
 
 | 宿主 | licensing client | 协议 | 结果 |
 |---|---|---|---|
-| Hub 4.0.2 | 1.19.0 | 1.19 | 许可证页显示 PRO，含起止日期 |
-| Hub 3.22.5 | 1.18.3 | 1.18.3 | 授权通过 |
-| 编辑器 6000.3.28f1 | 1.19.0 | 1.19 | `Product: Unity Pro / ULF` |
+| Hub 4.0.2（Windows） | 1.19.0 | 1.19 | 许可证页显示 PRO，含起止日期 |
+| Hub 3.22.5（Windows）/ 3.22.6（macOS） | 1.18.3 | 1.18.3 | 授权通过 |
+| 编辑器 6000.3.28f1（Windows & macOS arm64） | 1.19.0 | 1.19 | `Product: Unity Pro / ULF` |
 | 编辑器 2022.3.62f1 | 1.16.2 | 1.16.2 | 序列号已分配 |
 | 编辑器 2021.3.45f1 | 1.15.4 | 1.15.4 | 序列号已分配 |
 | 编辑器 2020.3.49f1 | 1.12.1 | 1.12 | 序列号已分配 |
@@ -76,15 +77,20 @@ Unity Hub / 编辑器  ──命名管道──>  unifree.exe --service（常驻
 
 ### 许可
 
-Unity 的 `Unity.Licensing.Client.exe` 只通过命名管道提供许可，协议是**明文 JSON**，
-帧分隔符是 `0x0C`（不是换行）。服务占住同名管道，按协议回应：
+Unity 的 `Unity.Licensing.Client` 通过本地 IPC 提供许可，协议是**明文 JSON**，
+帧分隔符是 `0x0C`（不是换行）：
+
+- **Windows**：命名管道 `\\.\pipe\Unity-LicenseClient-<user><suffix>`（共 12 个端点）
+- **macOS**：Unix Domain Socket `/tmp/Unity-LicenseClient-<user><suffix>.sock`（共 17 个端点，带 inode 巡检防抢占自愈）
+
+服务占住同名端点，按协议回应：
 
 ```
-HandshakeRequest                → HandshakeResponse（5 个必需字段 + context）
-EntitlementGroupsDetailsRequest → Unity Pro 授权组（含 matchedEntitlements / tag / type）
-EntitlementDetailsRequest       → 默认能力集 + 请求里问到的所有 id
-EntitlementsRequest (3.x 独有)  → entitlements map 里带上 key
-UpdateLicenseRequestV2          → 202 Request accepted
+HandshakeRequest                 → HandshakeResponse（5 个必需字段 + context）
+EntitlementGroupsDetailsRequest  → Unity Pro 授权组（含 matchedEntitlements / tag / type）
+EntitlementDetailsRequest        → 默认能力集 + 请求里问到的所有 id
+EntitlementsRequest (3.x/2020+)  → entitlements map（值为序列号字符串）+ 顶层 serialNumber
+UpdateLicenseRequestV2           → 202 Request accepted
 ```
 
 两个容易踩的点：
@@ -95,26 +101,36 @@ UpdateLicenseRequestV2          → 202 Request accepted
 - **`matchedEntitlements` 是累加不是覆盖**。Hub 只问 `com.unity.editor.access.xlts` 之类，
   按请求覆盖会把 `com.unity.editor.ui` 从组里抹掉，随后被判 not entitled。
 
-协议版本按请求回显，所以 1.12 ~ 1.19 都能对上；管道的版本后缀
-（`-1.19.0` / `-1.18.0` / `-1.17.4` …）也一并监听，共 12 个端点。
+协议版本按请求回显，所以 1.12 ~ 1.19 都能对上；带版本后缀
+（`-1.19.0` / `-1.18.0` / `-1.17.4` …）也与裸名一并监听。
 
 ### Hub 行为
 
-直接写 `%APPDATA%\UnityHub\hubConfig.json`：
+同时写入 `Settings`（持久层，优先级高于云端刷新，避免 Hub 3.x 云端覆盖）与 `hubConfig.json`（兼容 Hub 4.x）：
+
+- **Windows**：`%APPDATA%\UnityHub\Settings` 与 `%APPDATA%\UnityHub\hubConfig.json`
+- **macOS**：`~/Library/Application Support/UnityHub/Settings` 与 `~/Library/Application Support/UnityHub/hubConfig.json`
 
 ```json
 { "hubDisableSignInRequired": true, "hubDisableAutoUpdate": true }
 ```
 
-### 命令行安装（不走 GUI）
+### 命令行（不走 GUI）
 
 ```powershell
+# Windows
 unifree.exe --service    # 前台跑许可服务（调试用）
 unifree.exe --probe      # 逐根探测管道连通性并写日志
 ```
 
-服务单实例由 `%APPDATA%\UnityHub\fake-guard\service.lock` 保证；
-在 `%APPDATA%\UnityHub\fake-guard\fake-guard.stop` 放个文件就能让它优雅退出。
+```bash
+# macOS
+/Applications/UniFree.app/Contents/MacOS/unifree --service
+/Applications/UniFree.app/Contents/MacOS/unifree --probe
+```
+
+服务单实例由 UnityHub 数据目录下的 `fake-guard/service.lock` 保证（Windows 为 `%APPDATA%\UnityHub`，
+macOS 为 `~/Library/Application Support/UnityHub`）；在 `fake-guard/fake-guard.stop` 放个文件就能让它优雅退出。
 
 ## 构建
 

@@ -11,8 +11,8 @@
 licensing client entirely with a local service:
 
 ```
-Unity Hub / Editor  ──named pipe──>  unifree.exe --service (resident process)
-                                     answers Handshake and Entitlement queries
+Unity Hub / Editor  ──named pipe (Win) / Unix socket (macOS)──>  unifree --service (resident)
+                                                                 answers Handshake & Entitlement queries
 ```
 
 | | 2.x patching | 3.0.0 fake client |
@@ -29,19 +29,19 @@ Protocol analysis: [docs/fake-licensing-client.md](docs/fake-licensing-client.md
 
 - **License service** — a local process impersonates the licensing client; works for Hub and editors, no ULF
 - **Covers 2020 → 6000** — one implementation for protocol 1.12 → 1.19
-- **Skip sign-in** — writes `hubConfig.json`, no forced login
+- **Skip sign-in** — writes Hub `Settings` & `hubConfig.json`, no forced login (survives cloud refresh)
 - **Block auto-update** — Hub stops checking for updates
-- **Automatic migration** — detects 2.x leftovers, restores patches, then enables the new approach
+- **Automatic migration** — detects 2.x leftovers (Hub & editors), restores patches, then enables the new approach
 - **No runtime dependencies** — the service lives inside the app binary; no PowerShell, Node or VBS
-- **Modern UI** — Tauri 2.0 + React + Material-UI
+- **Modern UI** — Tauri 2.0 + React + Material-UI (toast notifications + collapsible log drawer)
 - **Bilingual** — Chinese & English
 
 ## Quick start
 
-1. Download the latest release
-2. Double-click `unifree.exe` (**no administrator needed**)
+1. Download the latest release (`*-setup.exe` for Windows, `*_aarch64.dmg` for Apple Silicon macOS)
+2. Launch **UniFree** (**no administrator needed**; on macOS, drag `UniFree.app` into `/Applications` first)
 3. Open the **License Service** tab → click **Enable**
-4. Toggle **Skip sign-in** / **Block auto-update**; switches apply immediately, no confirmation step
+4. Toggle **Bypass Sign-in** / **Block Updates**; switches apply immediately (restart Hub to take effect)
 5. Launch Unity Hub — it shows as licensed
 
 Enabling registers login auto-start so the service is already listening before Hub starts:
@@ -50,17 +50,19 @@ Enabling registers login auto-start so the service is already listening before H
 - **macOS**: `~/Library/LaunchAgents/com.binaryinject.unifree.license-service.plist`
 
 > Upgrading from 2.x: a "Legacy patch detected" dialog appears on first run.
-> Click "Restore and enable" — it restores patched editor clients, cleans up the
-> old directories, then installs the new service. That step needs administrator
-> rights because it writes under `Program Files`.
+> Click "Restore and enable" — it restores patched Unity Hub and editor files,
+> cleans up old directories, then installs the new service. On Windows, restoring
+> files under `Program Files` needs administrator rights; on macOS, if restoring
+> `Unity Hub.app` is blocked by TCC, grant **UniFree** access in
+> **System Settings → Privacy & Security → App Management** and retry.
 
 ## Verified matrix
 
 | Host | Licensing client | Protocol | Result |
 |---|---|---|---|
-| Hub 4.0.2 | 1.19.0 | 1.19 | license page shows PRO with start/expiry dates |
-| Hub 3.22.5 | 1.18.3 | 1.18.3 | licensed |
-| Editor 6000.3.28f1 | 1.19.0 | 1.19 | `Product: Unity Pro / ULF` |
+| Hub 4.0.2 (Windows) | 1.19.0 | 1.19 | license page shows PRO with start/expiry dates |
+| Hub 3.22.5 (Windows) / 3.22.6 (macOS) | 1.18.3 | 1.18.3 | licensed |
+| Editor 6000.3.28f1 (Windows & macOS arm64) | 1.19.0 | 1.19 | `Product: Unity Pro / ULF` |
 | Editor 2022.3.62f1 | 1.16.2 | 1.16.2 | serial assigned |
 | Editor 2021.3.45f1 | 1.15.4 | 1.15.4 | serial assigned |
 | Editor 2020.3.49f1 | 1.12.1 | 1.12 | serial assigned |
@@ -78,15 +80,19 @@ The legacy 2.x macOS AOT patching notes are kept in [docs/macos-licensing-client
 
 ### License
 
-Unity's `Unity.Licensing.Client.exe` serves licenses over a named pipe using
-**plain JSON**, with `0x0C` (form feed) as the frame delimiter — not newline.
-The service occupies the same pipe names and speaks the protocol:
+Unity's `Unity.Licensing.Client` serves licenses over local IPC using
+**plain JSON**, with `0x0C` (form feed) as the frame delimiter — not newline:
+
+- **Windows**: named pipes `\\.\pipe\Unity-LicenseClient-<user><suffix>` (12 endpoints)
+- **macOS**: Unix domain sockets `/tmp/Unity-LicenseClient-<user><suffix>.sock` (17 endpoints, with inode self-healing if overwritten)
+
+The service occupies those endpoints and speaks the protocol:
 
 ```
 HandshakeRequest                → HandshakeResponse (5 required fields + context)
 EntitlementGroupsDetailsRequest → a Unity Pro group (matchedEntitlements / tag / type)
 EntitlementDetailsRequest       → the default entitlement set plus every requested id
-EntitlementsRequest (3.x only)  → map with the requested keys
+EntitlementsRequest (3.x/2020+) → map with serial string values + top-level serialNumber
 UpdateLicenseRequestV2          → 202 Request accepted
 ```
 
@@ -101,28 +107,37 @@ Two things bite here:
   `com.unity.editor.ui` from the group and the result is judged not entitled.
 
 The protocol version is echoed back from the request, which is why a single
-implementation covers 1.12 through 1.19; the pipe name suffixes
-(`-1.19.0` / `-1.18.0` / `-1.17.4` …) are all listened to as well, 12 endpoints
-in total.
+implementation covers 1.12 through 1.19; versioned suffixes
+(`-1.19.0` / `-1.18.0` / `-1.17.4` …) are listened to alongside the bare name.
 
 ### Hub behavior
 
-Written straight into `%APPDATA%\UnityHub\hubConfig.json`:
+Written to both `Settings` (persistent user layer that overrides cloud refresh in Hub 3.x) and `hubConfig.json` (Hub 4.x):
+
+- **Windows**: `%APPDATA%\UnityHub\Settings` & `%APPDATA%\UnityHub\hubConfig.json`
+- **macOS**: `~/Library/Application Support/UnityHub/Settings` & `~/Library/Application Support/UnityHub/hubConfig.json`
 
 ```json
 { "hubDisableSignInRequired": true, "hubDisableAutoUpdate": true }
 ```
 
-### CLI install (without the GUI)
+### CLI (without the GUI)
 
 ```powershell
+# Windows
 unifree.exe --service    # run the service in the foreground (debugging)
 unifree.exe --probe      # probe every pipe endpoint and log the result
 ```
 
-A single instance is enforced through `%APPDATA%\UnityHub\fake-guard\service.lock`;
-dropping a file at `%APPDATA%\UnityHub\fake-guard\fake-guard.stop` shuts it down
-cleanly.
+```bash
+# macOS
+/Applications/UniFree.app/Contents/MacOS/unifree --service
+/Applications/UniFree.app/Contents/MacOS/unifree --probe
+```
+
+A single instance is enforced through `fake-guard/service.lock` under the UnityHub app data directory
+(`%APPDATA%\UnityHub` on Windows, `~/Library/Application Support/UnityHub` on macOS);
+dropping a file at `fake-guard/fake-guard.stop` shuts it down cleanly.
 
 ## Building
 
