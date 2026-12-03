@@ -182,7 +182,13 @@ fn entitlement_group() -> Value {
 /// 所以：要显示 `Unity Pro` 必须授予 **`com.unity.editor.legacy.pro`**；
 /// 一旦授予 `legacy.embedded` 就会被覆盖成嵌入式版本（该分支写在 legacy.pro 之后）。
 fn default_entitlements() -> Value {
-    const IDS: [&str; 2] = ["com.unity.editor.ui", "com.unity.editor.legacy.pro"];
+    const IDS: [&str; 5] = [
+        "com.unity.editor.ui",
+        "com.unity.editor.legacy.pro",
+        "com.unity.editor.platforms.ios.pro",
+        "com.unity.editor.platforms.android.pro",
+        "com.unity.editor.platforms.uwp.pro",
+    ];
     Value::Array(
         IDS.iter()
             .map(|id| json!({ "entitlementId": id, "isPackage": false, "count": 1 }))
@@ -193,14 +199,19 @@ fn default_entitlements() -> Value {
 /// 这些 id 一律不主动授予：它们不影响能否打开项目，只会让编辑器在 splash 上
 /// 追加 "Not for release" / "For educational use only" 之类的非正式标记。
 fn is_cosmetic_entitlement(id: &str) -> bool {
-    id.starts_with("com.unity.editor.access.")
-        || id.starts_with("com.unity.editor.platforms.")
-        || id.starts_with("com.unity.editor.watermarks.")
-        // 这个是**最关键的一条**：编辑器启动时会主动请求 legacy.embedded（用于探测嵌入式
-        // 能力），一旦把它回进 matchedEntitlements，`Unity.dll!sub_180E308A0` 里
-        // `legacy.embedded` 的分支就会命中，把已经写好的 "Unity Pro" 覆盖成
-        // "Unity for Embedded Systems"。必须拒绝。
-        || id == "com.unity.editor.legacy.embedded"
+    // 注意：这里**不能**按 `platforms.` 前缀一刀切，因为 platforms.{ios,android,uwp}.pro
+    // 正是 "iOS Pro" / "Android Pro" / "Windows Store Pro" 的来源，必须放行。
+    matches!(
+        id,
+        // 会把 LICENSE TYPE 覆盖成嵌入式版（分支写在 legacy.pro 之后）
+        "com.unity.editor.legacy.embedded"
+            // 追加 "\nFor educational use only"
+            | "com.unity.editor.watermarks.edu"
+            // 追加 "\nNot for release"
+            | "com.unity.editor.watermarks.prototyping"
+            // 追加 " (Trial)"
+            | "com.unity.editor.watermarks.trial"
+    ) || id.starts_with("com.unity.editor.access.")
 }
 
 /// 握手上下文：Hub 会和自己采集的机器信息比对，所以本机可读的值要真实
