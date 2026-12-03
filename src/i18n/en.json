@@ -23,7 +23,7 @@
     "disable_update": "Block Updates",
     "disable_update_desc": "Disable Unity Hub auto-update check",
     "config_patch": "Hub behavior",
-    "config_patch_desc": "Writes hubConfig.json to control sign-in requirement and auto-update",
+    "config_patch_desc": "Toggles write to hubConfig.json immediately; restart Unity Hub to apply",
     "license_missing_signature": "Unity_lic.ulf is missing the Signature node. Unity Licensing Client logs this as Missing Signature node and processes 0 license files.",
     "license_required_hint": "Please generate a license in the License tab first, then patch Hub.",
     "not_found_hint": "Unity Hub not found in default location. Click to select the Unity Hub.app / Unity Hub.exe location.",

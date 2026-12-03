@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   Alert, Box, Button, CircularProgress, Typography, Paper, Divider, Switch, FormControlLabel,
 } from "@mui/material";
-import { ShieldCheck, ArrowCounterClockwise, Warning, FolderOpen, Check } from "@phosphor-icons/react";
+import { ShieldCheck, ArrowCounterClockwise, Warning, FolderOpen } from "@phosphor-icons/react";
 import type { LogEntry } from "../App";
 import StatusChip from "./StatusChip";
 import { relaunchAsAdmin } from "../utils/actions";
@@ -18,10 +18,9 @@ interface Props {
 
 export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange }: Props) {
   const { t } = useTranslation();  const [hubPath, setHubPath] = useState<string>("");
-  const [hubConfigStatus, setHubConfigStatus] = useState<string>("unknown");
   const [disableSignin, setDisableSignin] = useState(true);
   const [disableUpdate, setDisableUpdate] = useState(true);
-  const [applyingConfig, setApplyingConfig] = useState(false);
+  const [configBusy, setConfigBusy] = useState(false);
   const [guardStatus, setGuardStatus] = useState<string>("not_installed");
   const [guardBusy, setGuardBusy] = useState(false);
   const [restoringAll, setRestoringAll] = useState(false);
@@ -37,26 +36,25 @@ export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange }
       const flags = await invoke<[boolean, boolean]>("get_hub_config_flags");
       setDisableSignin(flags[0]);
       setDisableUpdate(flags[1]);
-      const st = await invoke<string>("get_hub_config_status");
-      setHubConfigStatus(st);
     } catch (e) {
       addLog("error", `${t("log.scan_failed")}: ${e}`);
     }
   }
 
-  async function handleApplyConfig() {
-    setApplyingConfig(true);
+  /** 拨动开关即时写盘，不再有单独的「应用」按钮 */
+  async function applyConfig(nextSignin: boolean, nextUpdate: boolean) {
+    setConfigBusy(true);
     try {
       const msg = await invoke<string>("apply_hub_config", {
-        disableSignin,
-        disableUpdate,
+        disableSignin: nextSignin,
+        disableUpdate: nextUpdate,
       });
       addLog("success", msg);
     } catch (e) {
       addLog("error", `${e}`);
-    } finally {
       await loadHubConfig();
-      setApplyingConfig(false);
+    } finally {
+      setConfigBusy(false);
     }
   }
 
@@ -120,7 +118,6 @@ export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange }
       const path = await invoke<string>("select_hub_path");
       setHubPath(path);
       addLog("success", `Unity Hub path set: ${path}`);
-      await
       await onHubStatusChange();
       return true;
     } catch (e) {
@@ -137,7 +134,6 @@ export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange }
       await invoke("reset_hub_path");
       setHubPath("");
       addLog("info", "Hub path reset to default");
-      await
       await onHubStatusChange();
     } catch (e) {
       addLog("error", `${e}`);
@@ -190,7 +186,8 @@ export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange }
           {t("hub.desc")}
         </Typography>
 
-        <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, mb: 1.5 }}>
+        {/* Hub 安装位置 */}
+        <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
           <Box sx={{ minWidth: 0, flex: 1 }}>
             <Typography variant="body2">{t("hub.install_path")}</Typography>
             <Typography variant="caption" color="text.secondary" sx={{ wordBreak: "break-all" }}>
@@ -208,6 +205,56 @@ export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange }
             )}
           </Box>
         </Box>
+
+        <Divider sx={{ my: 1.5 }} />
+
+        {/* Hub 自身行为开关：与许可无关，只写 hubConfig.json；拨动即生效 */}
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 0.5 }}>
+          {t("hub.config_patch_desc")}
+        </Typography>
+
+        <FormControlLabel
+          control={
+            <Switch
+              checked={disableSignin}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setDisableSignin(next);
+                void applyConfig(next, disableUpdate);
+              }}
+              disabled={configBusy}
+              size="small"
+            />
+          }
+          label={
+            <Box>
+              <Typography variant="body2">{t("hub.disable_signin")}</Typography>
+              <Typography variant="caption" color="text.secondary">{t("hub.disable_signin_desc")}</Typography>
+            </Box>
+          }
+        />
+
+        <FormControlLabel
+          sx={{ m: 0 }}
+          control={
+            <Switch
+              checked={disableUpdate}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setDisableUpdate(next);
+                void applyConfig(disableSignin, next);
+              }}
+              disabled={configBusy}
+              size="small"
+            />
+          }
+          label={
+            <Box>
+              <Typography variant="body2">{t("hub.disable_update")}</Typography>
+              <Typography variant="caption" color="text.secondary">{t("hub.disable_update_desc")}</Typography>
+            </Box>
+          }
+        />
 
         <Divider sx={{ my: 1.5 }} />
 
@@ -257,61 +304,6 @@ export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange }
             </Button>
           </>
         )}
-
-        <Divider sx={{ my: 1.5 }} />
-
-        {/* Hub 自身行为开关：与许可无关，写的是 hubConfig.json */}
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 0.5 }}>
-          <Typography variant="body2" fontWeight={600}>{t("hub.config_patch")}</Typography>
-          <StatusChip status={hubConfigStatus} />
-        </Box>
-        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
-          {t("hub.config_patch_desc")}
-        </Typography>
-
-        <FormControlLabel
-          control={
-            <Switch
-              checked={disableSignin}
-              onChange={(e) => setDisableSignin(e.target.checked)}
-              size="small"
-            />
-          }
-          label={
-            <Box>
-              <Typography variant="body2">{t("hub.disable_signin")}</Typography>
-              <Typography variant="caption" color="text.secondary">{t("hub.disable_signin_desc")}</Typography>
-            </Box>
-          }
-        />
-
-        <FormControlLabel
-          control={
-            <Switch
-              checked={disableUpdate}
-              onChange={(e) => setDisableUpdate(e.target.checked)}
-              size="small"
-            />
-          }
-          label={
-            <Box>
-              <Typography variant="body2">{t("hub.disable_update")}</Typography>
-              <Typography variant="caption" color="text.secondary">{t("hub.disable_update_desc")}</Typography>
-            </Box>
-          }
-        />
-
-        <Button
-          size="small"
-          variant="contained"
-          fullWidth
-          sx={{ mt: 1 }}
-          startIcon={applyingConfig ? <CircularProgress size={14} color="inherit" /> : <Check size={14} />}
-          disabled={applyingConfig}
-          onClick={handleApplyConfig}
-        >
-          {applyingConfig ? t("hub.patching") : t("hub.apply_config")}
-        </Button>
       </Paper>
     </Box>
   );

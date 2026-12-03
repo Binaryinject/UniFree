@@ -80,12 +80,8 @@ pub fn check_process_running(name: &str) -> bool {
 pub fn kill_process(name: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("taskkill")
-            .args(["/F", "/IM", name])
-            .creation_flags(0x0800_0000)
-            .output()
-            .map_err(|e| e.to_string())?;
+        // 直接用 ToolHelp + TerminateProcess，不再拉 taskkill 子进程
+        crate::fake_service::kill_processes_by_name(name);
     }
     #[cfg(not(target_os = "windows"))]
     {

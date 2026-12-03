@@ -1,6 +1,7 @@
-pub mod app_config;
+﻿pub mod app_config;
 pub mod commands;
 pub mod fake_guard;
+pub mod fake_service;
 pub mod hub_config;
 pub mod process_util;
 pub mod scanner;

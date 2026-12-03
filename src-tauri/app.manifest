@@ -3,7 +3,10 @@
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
-        <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
+        <!-- asInvoker keeps the licensing service at medium integrity so that
+             the ordinary-privilege Unity Hub can connect to its named pipes.
+             Operations that write into Program Files request elevation themselves. -->
+        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
       </requestedPrivileges>
     </security>
   </trustInfo>

@@ -23,7 +23,7 @@
     "disable_update": "屏蔽升级",
     "disable_update_desc": "禁止 Unity Hub 自动检查更新",
     "config_patch": "Hub 行为",
-    "config_patch_desc": "写入 hubConfig.json，控制 Hub 的登录要求与自动更新",
+    "config_patch_desc": "拨动即写入 hubConfig.json，重启 Unity Hub 后生效",
     "license_missing_signature": "Unity_lic.ulf 缺少 Signature 节点。Unity Licensing Client 会记录 Missing Signature node，并处理为 0 个授权文件。",
     "license_required_hint": "请先在许可证选项卡生成许可证，然后再补丁 Hub。",
     "not_found_hint": "未在默认位置找到 Unity Hub，点击选择 Unity Hub.app / Unity Hub.exe 位置。",

@@ -1,39 +1,39 @@
-//! 假 licensing client 守护 —— Unity Hub / 编辑器的统一免许可方案（当前仅 Windows）。
+//! 本地许可服务的安装/卸载/状态（Windows）。
 //!
-//! Unity 的 `Unity.Licensing.Client.exe` 只通过命名管道 `Unity-LicenseClient-<user>` 提供许可，
-//! 协议是明文 JSON（`0x0C` 分帧，见 `tools/hub4/README.md`）。所以不需要修改任何 Unity 二进制：
-//! 直接用一个 Node 进程占用同名管道，自己回答 Handshake / Entitlement 查询即可。
+//! 真正的服务实现在 [`crate::fake_service`]：`unifree.exe --service` 常驻，
+//! 占用 `\\.\pipe\Unity-LicenseClient-<user>` 冒充 Unity 自带 licensing client，
+//! 并对 Hub / 编辑器的授权查询直接回「已授权」。
 //!
-//! 一套实现覆盖：
-//! - Hub 4.0.x（协议 1.19）
-//! - Hub 3.22.x（协议 1.18.3，多一个 `EntitlementsRequest`）
-//! - 编辑器 2020.3 / 2021.3 / 2022.3 / 6000.x（协议 1.12 ~ 1.19）
+//! 本模块只负责：
+//! - 写/删登录自启（注册表 `HKCU\...\Run`，值是 `<exe 路径> --service`）
+//! - 拉起 / 停止服务进程
+//! - 老方案（改二进制 + PowerShell 看门狗）的体检与清理
 //!
-//! 平台：Windows 已完整实现（看门狗走 PowerShell + 启动文件夹）。
-//! macOS 的 Unity licensing client 走的是另一套 IPC 通道，尚未验证，这里统一返回
-//! `unsupported`，调用方据此隐藏入口，避免给出一个装不上的按钮。
+//! 平台：Windows。macOS 的 licensing client 走另一套 IPC，尚未验证，这里返回
+//! `unsupported`，调用方据此隐藏入口。
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::thread::sleep;
 use std::time::Duration;
+use std::thread::sleep;
+
+use std::process::Command;
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// 本平台是否支持假 client 方案
+/// 登录自启的注册表位置与值名
+const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+const RUN_VALUE: &str = "UniFreeLicenseService";
+
+const LEGACY_STARTUP_VBS: &str = "UnityHub4-Guard.vbs";
+const OLD_FAKE_VBS: &str = "UnityHub4-FakeClient.vbs";
+
+/// 本平台是否支持该方案
 pub fn supported() -> bool {
     cfg!(target_os = "windows")
 }
-
-const FAKE_CLIENT_MJS: &str = include_str!("../../tools/hub4/fake-client.mjs");
-const FAKE_GUARD_PS1: &str = include_str!("../../tools/hub4/fake-guard.ps1");
-const LAUNCH_VBS: &str = include_str!("../../tools/hub4/launch-fake.vbs");
-
-const LEGACY_STARTUP_VBS: &str = "UnityHub4-Guard.vbs";
-const NEW_STARTUP_VBS: &str = "UnityHub4-FakeClient.vbs";
 
 fn hub_state_dir() -> PathBuf {
     crate::scanner::hub_app_data()
@@ -79,26 +79,39 @@ fn hub_version() -> Option<String> {
     Some(rest[start..end].to_string())
 }
 
+fn hidden_cmd(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
+fn exe_path() -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(|e| format!("取当前程序路径失败: {e}"))
+}
+
 /// `unsupported` | `not_installed` | `stopped` | `running`
 pub fn status() -> String {
     if !supported() {
         return "unsupported".into();
     }
-    let dir = guard_dir();
-    let startup_ok = startup_vbs(NEW_STARTUP_VBS).map(|p| p.exists()).unwrap_or(false);
-    if !dir.exists() && !startup_ok {
+    if !startup_installed() && !service_lock_path().exists() {
         return "not_installed".into();
     }
-    if guard_running() {
+    if service_running() {
         "running".into()
     } else {
         "stopped".into()
     }
 }
 
-/// 看门狗用 fake-guard.lock 独占打开表示存活
-fn guard_running() -> bool {
-    let lock = hub_state_dir().join("fake-guard.lock");
+fn service_lock_path() -> PathBuf {
+    guard_dir().join("service.lock")
+}
+
+/// 服务独占持有 `service.lock`；能打开就说明它没在跑
+fn service_running() -> bool {
+    let lock = service_lock_path();
     if !lock.exists() {
         return false;
     }
@@ -108,139 +121,149 @@ fn guard_running() -> bool {
     }
 }
 
-fn hidden_cmd(program: &str) -> Command {
-    let mut cmd = Command::new(program);
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd
-}
-
-fn with_bom(text: &str) -> Vec<u8> {
-    let bytes = text.as_bytes();
-    // include_str! 会把源文件自身的 BOM 保留成 U+FEFF，所以这里必须先检查，
-    // 否则会写出双 BOM（EF BB BF EF BB BF），PowerShell 会把第二个 BOM 当成
-    // U+FEFF 字符塞进注释行开头，报 "?# ... CommandNotFoundException" 并让整段脚本失效。
-    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        return bytes.to_vec();
-    }
-    let mut v = Vec::with_capacity(bytes.len() + 3);
-    v.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
-    v.extend_from_slice(bytes);
-    v
-}
-
-fn write_guard_files() -> Result<(), String> {
-    let dir = guard_dir();
-    fs::create_dir_all(&dir).map_err(|e| format!("创建 {} 失败: {e}", dir.display()))?;
-
-    fs::write(dir.join("fake-client.mjs"), FAKE_CLIENT_MJS)
-        .map_err(|e| format!("写入 fake-client.mjs 失败: {e}"))?;
-    // PowerShell 5.1 按 ANSI 解析无 BOM 的 UTF-8，中文注释会破坏语法
-    fs::write(dir.join("fake-guard.ps1"), with_bom(FAKE_GUARD_PS1))
-        .map_err(|e| format!("写入 fake-guard.ps1 失败: {e}"))?;
-    // vbs 必须纯 ASCII
-    fs::write(dir.join("launch-fake.vbs"), LAUNCH_VBS)
-        .map_err(|e| format!("写入 launch-fake.vbs 失败: {e}"))?;
-    Ok(())
+fn startup_installed() -> bool {
+    hidden_cmd("reg")
+        .args(["query", RUN_KEY, "/v", RUN_VALUE])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
 
 fn write_startup_entry() -> Result<(), String> {
-    let path = startup_vbs(NEW_STARTUP_VBS).ok_or("找不到启动文件夹")?;
-    let ps1 = guard_dir().join("fake-guard.ps1");
-    let body = format!(
-        "Option Explicit\r\n' UniFree - Unity fake licensing client guard (hidden, no console)\r\nDim sh\r\nSet sh = CreateObject(\"WScript.Shell\")\r\nsh.Run \"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"\"{}\"\"\", 0, False\r\n",
-        ps1.display()
-    );
-    fs::write(&path, body).map_err(|e| format!("写启动项失败: {e}"))?;
+    let exe = exe_path()?;
+    let cmdline = format!("\"{}\" --service", exe.display());
+    let out = hidden_cmd("reg")
+        .args([
+            "add",
+            RUN_KEY,
+            "/v",
+            RUN_VALUE,
+            "/t",
+            "REG_SZ",
+            "/d",
+            &cmdline,
+            "/f",
+        ])
+        .output()
+        .map_err(|e| format!("写登录自启失败: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "写登录自启失败: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
     Ok(())
 }
 
+fn remove_startup_entry() {
+    let _ = hidden_cmd("reg")
+        .args(["delete", RUN_KEY, "/v", RUN_VALUE, "/f"])
+        .output();
+}
+
 fn remove_legacy_startup() {
-    if let Some(p) = startup_vbs(LEGACY_STARTUP_VBS) {
-        let _ = fs::remove_file(p);
+    for name in [LEGACY_STARTUP_VBS, OLD_FAKE_VBS] {
+        if let Some(p) = startup_vbs(name) {
+            let _ = fs::remove_file(p);
+        }
     }
 }
 
-fn stop_legacy_guard() {
-    let _ = hidden_cmd("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.CommandLine -match 'hub4-guard\\.ps1' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
-        ])
-        .output();
-}
-
+/// 关掉 Hub（它退出时会顺带结束自己拉起的 licensing client）
 pub fn stop_hub() {
-    let _ = hidden_cmd("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            "Get-Process -Name 'Unity Hub' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue",
-        ])
-        .output();
+    crate::fake_service::kill_processes_by_name("Unity Hub.exe");
+    sleep(Duration::from_millis(600));
 }
 
-fn stop_fake_guard() {
-    let stop = hub_state_dir().join("fake-guard.stop");
-    let _ = fs::write(&stop, "1");
-    sleep(Duration::from_millis(2500));
+/// 写停止信号并等服务退出；退出不了就按 pid 精确杀
+fn stop_service() -> bool {
+    let dir = guard_dir();
+    let _ = fs::create_dir_all(&dir);
+    if !service_running() {
+        let _ = fs::remove_file(dir.join("fake-guard.stop"));
+        return true;
+    }
+    let _ = fs::write(dir.join("fake-guard.stop"), "1");
+    for _ in 0..25 {
+        sleep(Duration::from_millis(200));
+        if !service_running() {
+            let _ = fs::remove_file(dir.join("fake-guard.stop"));
+            return true;
+        }
+    }
+    // 兜底：服务 pid
+    if let Ok(text) = fs::read_to_string(dir.join("service.pid")) {
+        if let Ok(pid) = text.trim().parse::<u32>() {
+            let _ = hidden_cmd("taskkill")
+                .args(["/PID", &pid.to_string(), "/F"])
+                .output();
+            sleep(Duration::from_millis(500));
+        }
+    }
+    let _ = fs::remove_file(dir.join("fake-guard.stop"));
+    !service_running()
 }
 
-fn kill_fake_processes() {
-    let _ = hidden_cmd("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -match 'fake-client\\.mjs' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.CommandLine -match 'fake-guard\\.ps1' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
-        ])
-        .output();
+/// 拉起服务：同一个 exe 加 `--service`，GUI 子系统所以没有窗口
+fn start_service() -> Result<(), String> {
+    let dir = guard_dir();
+    fs::create_dir_all(&dir).map_err(|e| format!("创建 {} 失败: {e}", dir.display()))?;
+    // 上一次 stop 留下的信号必须清掉，否则新进程一进循环就退出
+    let _ = fs::remove_file(dir.join("fake-guard.stop"));
+
+    let exe = exe_path()?;
+    let mut cmd = Command::new(&exe);
+    cmd.arg("--service");
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.spawn()
+        .map_err(|e| format!("启动许可服务失败: {e}"))?;
+
+    // 等管道起来
+    for _ in 0..20 {
+        sleep(Duration::from_millis(150));
+        if service_running() {
+            return Ok(());
+        }
+    }
+    Ok(())
 }
 
-fn start_guard() {
-    // 必须清掉停止信号：install() 前面调过 stop_fake_guard() 写了这个文件，
-    // 不清的话新拉起的看门狗一进循环就看到它，立刻退出（日志里表现为
-    // "started" 紧跟 "收到停止信号，退出"）。
-    let _ = fs::remove_file(hub_state_dir().join("fake-guard.stop"));
-
-    let vbs = guard_dir().join("launch-fake.vbs");
-    let _ = hidden_cmd("wscript").arg("//nologo").arg(&vbs).spawn();
-    sleep(Duration::from_millis(1500));
-
-    let ps1 = guard_dir().join("fake-guard.ps1");
-    // 看门狗是常驻死循环进程：必须用 spawn，不能用 output —— 后者会等它退出，
-    // 而它永远不会退出，整个 install 就会永久阻塞（UI 卡在"处理中…"）。
-    let _ = hidden_cmd("powershell")
-        .args([
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            &ps1.to_string_lossy(),
-        ])
-        .spawn();
+/// 清掉 2.x/3.0 早期版本的脚本残留（PowerShell 看门狗 + Node 假 client）
+fn cleanup_old_scripts() {
+    let dir = guard_dir();
+    for name in [
+        "fake-client.mjs",
+        "fake-guard.ps1",
+        "launch-fake.vbs",
+        "fake-guard.pid",
+        "fake-guard.lock",
+    ] {
+        let p = dir.join(name);
+        if p.exists() {
+            let _ = fs::remove_file(p);
+        }
+    }
 }
 
-/// 安装：部署脚本 + 登录自启 + 启动看门狗，同时清掉老方案残留
+/// 安装：登录自启 + 拉起服务，同时清掉老方案残留
 pub fn install() -> Result<String, String> {
     if !supported() {
-        return Err("当前平台尚未支持：假 licensing client 只在 Windows 上验证过".into());
+        return Err("当前平台尚未支持：本地许可服务只在 Windows 上验证过".into());
     }
-    stop_legacy_guard();
     remove_legacy_startup();
     stop_hub();
-    stop_fake_guard();
-    kill_fake_processes();
+    stop_service();
+    cleanup_old_scripts();
 
-    write_guard_files()?;
     write_startup_entry()?;
-    start_guard();
+    start_service()?;
 
-    sleep(Duration::from_millis(1200));
-    Ok(format!(
-        "许可服务已启用：看门狗 + 登录自启已就位（{}）",
-        guard_dir().display()
-    ))
+    sleep(Duration::from_millis(600));
+    if !service_running() {
+        return Err("许可服务没能启动，请查看 %APPDATA%\\UnityHub\\fake-service.log".into());
+    }
+    Ok("许可服务已启用：已设置登录自启并启动本地服务".into())
 }
 
 pub fn uninstall() -> Result<String, String> {
@@ -248,15 +271,10 @@ pub fn uninstall() -> Result<String, String> {
         return Err("当前平台尚未支持".into());
     }
     stop_hub();
-    stop_fake_guard();
-    kill_fake_processes();
+    stop_service();
+    remove_startup_entry();
+    remove_legacy_startup();
 
-    if let Some(p) = startup_vbs(NEW_STARTUP_VBS) {
-        let _ = fs::remove_file(&p);
-    }
-    for name in ["fake-guard.stop", "fake-guard.pid", "fake-guard.lock"] {
-        let _ = fs::remove_file(hub_state_dir().join(name));
-    }
     let dir = guard_dir();
     if dir.exists() {
         let _ = fs::remove_dir_all(&dir);
@@ -268,7 +286,10 @@ pub fn uninstall() -> Result<String, String> {
 pub fn legacy_report() -> String {
     let mut flags: Vec<&str> = Vec::new();
 
-    if startup_vbs(LEGACY_STARTUP_VBS).map(|p| p.exists()).unwrap_or(false) {
+    if startup_vbs(LEGACY_STARTUP_VBS)
+        .map(|p| p.exists())
+        .unwrap_or(false)
+    {
         flags.push("oldGuardStartup");
     }
     if legacy_guard_dir().exists() {
@@ -277,7 +298,7 @@ pub fn legacy_report() -> String {
     if legacy_patched_dir().exists() {
         flags.push("patchedClientCopy");
     }
-    if guard_running() {
+    if service_running() {
         flags.push("fakeGuardRunning");
     }
 
