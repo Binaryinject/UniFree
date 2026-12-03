@@ -6,14 +6,12 @@
     "run_as_admin": "Run as admin"
   },
   "tabs": {
-    "hub": "Unity Hub",
-    "license": "License",
-    "editor": "Unity Editor",
+    "service": "License Service",
     "about": "About"
   },
   "hub": {
-    "title": "Unity Hub Patch",
-    "desc": "Hub config patch + license file checks",
+    "title": "License service",
+    "desc": "Unity Hub and the editors both get their license from the local license service; no Unity files are modified.",
     "patch": "Patch Hub",
     "restore": "Restore Hub",
     "patching": "Patching...",
@@ -24,8 +22,8 @@
     "disable_signin_desc": "Skip Unity Hub mandatory sign-in requirement",
     "disable_update": "Block Updates",
     "disable_update_desc": "Disable Unity Hub auto-update check",
-    "config_patch": "Hub Config",
-    "config_patch_desc": "Patch app.asar sign-in and update settings",
+    "config_patch": "Hub behavior",
+    "config_patch_desc": "Writes hubConfig.json to control sign-in requirement and auto-update",
     "license_missing_signature": "Unity_lic.ulf is missing the Signature node. Unity Licensing Client logs this as Missing Signature node and processes 0 license files.",
     "license_required_hint": "Please generate a license in the License tab first, then patch Hub.",
     "not_found_hint": "Unity Hub not found in default location. Click to select the Unity Hub.app / Unity Hub.exe location.",
@@ -47,7 +45,8 @@
     "license_status": "License status",
     "license_type": "License Type",
     "rsa_private_key": "RSA Private Key (PEM)",
-    "rsa_private_key_placeholder": "Leave empty to generate a random key"
+    "rsa_private_key_placeholder": "Leave empty to generate a random key",
+    "apply_config": "Apply (restart Hub)"
   },
   "editor": {
     "title": "Unity Editor Management",
@@ -64,6 +63,15 @@
     "version_not_supported": "Unity {version} is not supported. Supported: 2019, 2020, 2021, 2022, 6000",
     "refresh": "Refresh"
   },
+  "guard": {
+    "title": "License service (no patching)",
+    "desc": "A local process answers license queries in place of Unity's own licensing client. Works for Hub 4.x / 3.x and editors from 2020 through 6000 without touching any Unity file or needing a ULF.",
+    "install": "Enable",
+    "uninstall": "Disable",
+    "installed": "Running",
+    "restore_editors": "Restore all editor patches",
+    "unsupported_desc": "Not verified on this platform yet (Windows only). The macOS licensing client uses a different IPC channel and needs separate work."
+  },
   "status": {
     "patched": "Patched",
     "authorized": "Authorized",
@@ -74,7 +82,11 @@
     "mismatch": "Different file",
     "missing_signature": "Missing Signature",
     "patched_no_backup": "Patched (no backup)",
-    "partial": "Partial"
+    "partial": "Partial",
+    "running": "Running",
+    "stopped": "Stopped",
+    "not_installed": "Not installed",
+    "unsupported": "Unsupported"
   },
   "log": {
     "title": "Logs",
@@ -108,5 +120,15 @@
     "changelog": "Changelog",
     "skip": "Skip",
     "cancel": "Cancel"
+  },
+  "migrate": {
+    "title": "Legacy patch detected",
+    "desc": "This version no longer modifies Unity binaries and uses a local license service instead. You can restore the old patches and switch over in one click.",
+    "patched_editors": "Patched editors: {{list}}",
+    "old_guard": "Old Hub 4.x guard (startup entry / scripts)",
+    "patched_client": "Old patched client copy (patched-client)",
+    "later": "Later",
+    "cta": "Restore and enable",
+    "running": "Working…"
   }
 }

@@ -1,5 +1,5 @@
 use crate::commands::EditorInfo;
-use crate::patcher;
+use crate::process_util;
 use serde::Deserialize;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -203,8 +203,14 @@ fn read_unity_exe_version(exe: &PathBuf) -> Option<String> {
         }
         let chars = std::slice::from_raw_parts(val_ptr as *const u16, (val_len as usize).saturating_sub(1));
         let version = String::from_utf16_lossy(chars);
-        (!version.is_empty()).then_some(version)
+        (!version.is_empty()).then(|| clean_version(&version))
     }
+}
+
+/// Unity 的 `ProductVersion` 资源形如 `2020.3.49f1_18249dd5551b`（下划线后是 changeset）。
+/// UI 上只显示 `2020.3.49f1`，所以统一在读取处裁掉后缀。
+fn clean_version(raw: &str) -> String {
+    raw.split('_').next().unwrap_or(raw).trim().to_string()
 }
 
 /// macOS：`Unity.app` 的版本号取安装目录名（如 `6000.3.21f1`），
@@ -227,7 +233,7 @@ fn read_unity_exe_version(app: &PathBuf) -> Option<String> {
         return None;
     }
     let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (!version.is_empty()).then_some(version)
+    (!version.is_empty()).then(|| clean_version(&version))
 }
 
 #[cfg(target_os = "linux")]
@@ -256,7 +262,7 @@ pub fn read_file_product_version(path: &std::path::Path) -> Option<String> {
                     return None;
                 }
                 let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                return (!version.is_empty()).then_some(version);
+                return (!version.is_empty()).then(|| clean_version(&version));
             }
             current = p.parent();
         }
@@ -301,7 +307,7 @@ fn scan_folder(base: &PathBuf) -> Vec<EditorInfo> {
         };
         let dll = dll_path_for_folder(&folder);
         let dll_status = if dll.exists() {
-            patcher::get_editor_dll_status(dll.to_string_lossy().as_ref())
+            process_util::get_editor_client_status(dll.to_string_lossy().as_ref())
         } else {
             "not_found".into()
         };
@@ -404,7 +410,7 @@ fn build_editor_info(version: &str, location: Option<serde_json::Value>, arch: &
     // Derive DLL path from exe path
     let dll = derive_dll_from_exe(&exe_path);
     let dll_status = if dll.exists() {
-        patcher::get_editor_dll_status(dll.to_string_lossy().as_ref())
+        process_util::get_editor_client_status(dll.to_string_lossy().as_ref())
     } else {
         "not_found".into()
     };
@@ -558,7 +564,7 @@ pub fn scan_installed_editors() -> Vec<EditorInfo> {
             if let Some(version) = read_unity_exe_version(&exe) {
                 let dll = dll_path_for_folder(&path);
                 let dll_status = if dll.exists() {
-                    patcher::get_editor_dll_status(dll.to_string_lossy().as_ref())
+                    process_util::get_editor_client_status(dll.to_string_lossy().as_ref())
                 } else {
                     "not_found".into()
                 };

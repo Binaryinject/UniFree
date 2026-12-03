@@ -8,16 +8,14 @@ import {
   DialogActions, Button, Typography, LinearProgress, CircularProgress, Collapse,
 } from "@mui/material";
 import {
-  ShieldCheck, Wrench, Info, Sun, Moon, Monitor, Certificate,
+  ShieldCheck, Info, Sun, Moon, Monitor,
   ArrowDown, CaretDown, CaretUp,
 } from "@phosphor-icons/react";
 import LogPanel from "./components/LogPanel";
 import i18n, { LANG_STORAGE_KEY } from "./i18n";
 
 // 按 Tab 懒加载，减小首屏 bundle，切换 Tab 时才加载对应模块
-const LicenseTab = lazy(() => import("./components/LicenseTab"));
 const HubTab = lazy(() => import("./components/HubTab"));
-const EditorTab = lazy(() => import("./components/EditorTab"));
 const AboutTab = lazy(() => import("./components/AboutTab"));
 // 仅在显示更新日志时按需加载 markdown 渲染器
 const ReactMarkdown = lazy(() => import("react-markdown"));
@@ -130,18 +128,35 @@ export default function App() {
   const [downloading, setDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [changelogOpen, setChangelogOpen] = useState(false);
-
   // 共用状态 - 立即初始化，不等待后端
-  const [licenseStatus, setLicenseStatus] = useState<string>("not_found");
   const [hubStatus, setHubStatus] = useState<string>("unknown");
   const [isAdmin, setIsAdmin] = useState(true); // 默认假设是管理员
 
+  // 从旧版本（改 Unity 二进制那套）升级上来时的迁移
+  const [legacy, setLegacy] = useState<{ flags: string[]; patchedEditors: string[] } | null>(null);
+  const [migrating, setMigrating] = useState(false);
+
   // 异步检查状态，不阻塞UI
   useEffect(() => {
-    checkLicenseStatus();
     checkAdminStatus();
     checkHubStatus();
     checkForUpdate();
+    void detectLegacy();
+  }, []);
+
+  const detectLegacy = useCallback(async () => {
+    try {
+      const raw = await invoke<string>("detect_legacy_upgrade");
+      const parsed = JSON.parse(raw) as { flags: string[]; patchedEditors: string[] };
+      const needsMigration =
+        parsed.flags.includes("oldGuardStartup") ||
+        parsed.flags.includes("oldGuardDir") ||
+        parsed.flags.includes("patchedClientCopy") ||
+        (parsed.patchedEditors?.length ?? 0) > 0;
+      if (needsMigration) setLegacy(parsed);
+    } catch (e) {
+      console.error("Legacy detect failed:", e);
+    }
   }, []);
 
   const checkForUpdate = useCallback(async () => {
@@ -193,17 +208,6 @@ export default function App() {
     }
   }, []);
 
-  const checkLicenseStatus = useCallback(async () => {
-    try {
-      const status = await invoke<string>("check_license_status");
-      setLicenseStatus(status);
-      return status;
-    } catch (e) {
-      console.error("License check failed:", e);
-      return null;
-    }
-  }, []);
-
   const checkHubStatus = useCallback(async () => {
     try {
       const status = await invoke<string>("check_hub_dll_status");
@@ -224,15 +228,34 @@ export default function App() {
     }
   }, []);
 
+  const runMigration = useCallback(async () => {
+    setMigrating(true);
+    try {
+      const restored = await invoke<string>("restore_all_editors");
+      addLog("info", restored);
+      const removed = await invoke<string[]>("cleanup_legacy_files");
+      if (removed.length > 0) {
+        addLog("info", `已清理旧方案残留 ${removed.length} 项`);
+      }
+      const msg = await invoke<string>("install_fake_guard");
+      addLog("success", msg);
+    } catch (e) {
+      addLog("error", `${e}`);
+    } finally {
+      setMigrating(false);
+      setLegacy(null);
+      void
+      void checkHubStatus();
+    }
+  }, [addLog, checkHubStatus]);
+
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
       <Box className="app-container">
         <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: 1, borderColor: "divider", px: 1 }}>
           <Tabs value={tab} onChange={(_, v) => setTab(v)}>
-            <Tab icon={<Certificate size={16} />} label={t("tabs.license")} iconPosition="start" />
-            <Tab icon={<ShieldCheck size={16} />} label={t("tabs.hub")} iconPosition="start" />
-            <Tab icon={<Wrench size={16} />} label={t("tabs.editor")} iconPosition="start" />
+            <Tab icon={<ShieldCheck size={16} />} label={t("tabs.service")} iconPosition="start" />
             <Tab icon={<Info size={16} />} label={t("tabs.about")} iconPosition="start" />
           </Tabs>
           <Box sx={{ display: "flex", alignItems: "center" }}>
@@ -254,14 +277,39 @@ export default function App() {
         </Box>
         <Box className="tab-body">
           <Suspense fallback={<TabLoadingFallback />}>
-            {tab === 0 && <LicenseTab addLog={addLog} licenseStatus={licenseStatus} isAdmin={isAdmin} onRefresh={checkLicenseStatus} />}
-            {tab === 1 && <HubTab addLog={addLog} licenseStatus={licenseStatus} isAdmin={isAdmin} hubStatus={hubStatus} onRefresh={checkLicenseStatus} onHubStatusChange={checkHubStatus} />}
-            {tab === 2 && <EditorTab addLog={addLog} hubStatus={hubStatus} />}
-            {tab === 3 && <AboutTab />}
+            {tab === 0 && <HubTab addLog={addLog} isAdmin={isAdmin} hubStatus={hubStatus} onHubStatusChange={checkHubStatus} />}
+            {tab === 1 && <AboutTab />}
           </Suspense>
         </Box>
         <LogPanel logs={logs} clearLogs={clearLogs} />
       </Box>
+
+      <Dialog open={!!legacy} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          <ShieldCheck size={20} />
+          {t("migrate.title")}
+        </DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            {t("migrate.desc")}
+          </Typography>
+          <Box component="ul" sx={{ pl: 2.5, m: 0, fontSize: 13, color: "text.secondary" }}>
+            {(legacy?.patchedEditors?.length ?? 0) > 0 && (
+              <li>{t("migrate.patched_editors", { list: legacy?.patchedEditors.join(", ") })}</li>
+            )}
+            {(legacy?.flags.includes("oldGuardStartup") || legacy?.flags.includes("oldGuardDir")) && (
+              <li>{t("migrate.old_guard")}</li>
+            )}
+            {legacy?.flags.includes("patchedClientCopy") && <li>{t("migrate.patched_client")}</li>}
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setLegacy(null)} disabled={migrating}>{t("migrate.later")}</Button>
+          <Button variant="contained" onClick={runMigration} disabled={migrating}>
+            {migrating ? t("migrate.running") : t("migrate.cta")}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog open={!!updateInfo} maxWidth="sm" fullWidth>
         <DialogTitle sx={{ display: "flex", alignItems: "center", gap: 1 }}>

@@ -2,42 +2,109 @@ import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  Alert, Box, Button, CircularProgress, Typography, Paper, Switch, FormControlLabel, Divider,
+  Alert, Box, Button, CircularProgress, Typography, Paper, Divider, Switch, FormControlLabel,
 } from "@mui/material";
-import { ShieldCheck, ArrowCounterClockwise, Warning, FolderOpen } from "@phosphor-icons/react";
+import { ShieldCheck, ArrowCounterClockwise, Warning, FolderOpen, Check } from "@phosphor-icons/react";
 import type { LogEntry } from "../App";
 import StatusChip from "./StatusChip";
-import { logLicenseResult, relaunchAsAdmin, hubProcessName } from "../utils/actions";
+import { relaunchAsAdmin } from "../utils/actions";
 
 interface Props {
   addLog: (level: LogEntry["level"], message: string) => void;
-  licenseStatus: string;
   isAdmin: boolean;
   hubStatus: string;
-  onRefresh: () => Promise<string | null>;
   onHubStatusChange: () => Promise<string | null>;
 }
 
-export default function HubTab({ addLog, licenseStatus, isAdmin, hubStatus, onRefresh, onHubStatusChange }: Props) {
-  const { t } = useTranslation();
+export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange }: Props) {
+  const { t } = useTranslation();  const [hubPath, setHubPath] = useState<string>("");
   const [hubConfigStatus, setHubConfigStatus] = useState<string>("unknown");
   const [disableSignin, setDisableSignin] = useState(true);
   const [disableUpdate, setDisableUpdate] = useState(true);
-  const [hubPath, setHubPath] = useState<string>("");
-  const [patching, setPatching] = useState(false);
-  const [restoring, setRestoring] = useState(false);
+  const [applyingConfig, setApplyingConfig] = useState(false);
+  const [guardStatus, setGuardStatus] = useState<string>("not_installed");
+  const [guardBusy, setGuardBusy] = useState(false);
+  const [restoringAll, setRestoringAll] = useState(false);
 
   useEffect(() => {
-    scanHubConfig();
     loadHubPath();
+    void loadHubConfig();
+    void refreshGuard();
   }, []);
 
-  async function scanHubConfig() {
+  async function loadHubConfig() {
     try {
-      const config = await invoke<string>("check_hub_config_status");
-      setHubConfigStatus(config);
+      const flags = await invoke<[boolean, boolean]>("get_hub_config_flags");
+      setDisableSignin(flags[0]);
+      setDisableUpdate(flags[1]);
+      const st = await invoke<string>("get_hub_config_status");
+      setHubConfigStatus(st);
     } catch (e) {
       addLog("error", `${t("log.scan_failed")}: ${e}`);
+    }
+  }
+
+  async function handleApplyConfig() {
+    setApplyingConfig(true);
+    try {
+      const msg = await invoke<string>("apply_hub_config", {
+        disableSignin,
+        disableUpdate,
+      });
+      addLog("success", msg);
+    } catch (e) {
+      addLog("error", `${e}`);
+    } finally {
+      await loadHubConfig();
+      setApplyingConfig(false);
+    }
+  }
+
+  async function refreshGuard() {
+    try {
+      const s = await invoke<string>("get_fake_guard_status");
+      setGuardStatus(s);
+    } catch {
+      setGuardStatus("not_installed");
+    }
+  }
+
+  async function handleInstallGuard() {
+    setGuardBusy(true);
+    try {
+      const msg = await invoke<string>("install_fake_guard");
+      addLog("success", msg);
+    } catch (e) {
+      addLog("error", `${e}`);
+    } finally {
+      await refreshGuard();
+      setGuardBusy(false);
+    }
+  }
+
+  async function handleUninstallGuard() {
+    setGuardBusy(true);
+    try {
+      const msg = await invoke<string>("uninstall_fake_guard");
+      addLog("success", msg);
+    } catch (e) {
+      addLog("error", `${e}`);
+    } finally {
+      await refreshGuard();
+      setGuardBusy(false);
+    }
+  }
+
+  /** 从旧版本升级上来时，把编辑器 licensing client 的补丁还原掉 */
+  async function handleRestoreAllEditors() {
+    setRestoringAll(true);
+    try {
+      const msg = await invoke<string>("restore_all_editors");
+      addLog("success", msg);
+    } catch (e) {
+      addLog("error", `${e}`);
+    } finally {
+      setRestoringAll(false);
     }
   }
 
@@ -53,7 +120,7 @@ export default function HubTab({ addLog, licenseStatus, isAdmin, hubStatus, onRe
       const path = await invoke<string>("select_hub_path");
       setHubPath(path);
       addLog("success", `Unity Hub path set: ${path}`);
-      await scanHubConfig();
+      await
       await onHubStatusChange();
       return true;
     } catch (e) {
@@ -70,122 +137,16 @@ export default function HubTab({ addLog, licenseStatus, isAdmin, hubStatus, onRe
       await invoke("reset_hub_path");
       setHubPath("");
       addLog("info", "Hub path reset to default");
-      await scanHubConfig();
+      await
       await onHubStatusChange();
     } catch (e) {
       addLog("error", `${e}`);
     }
   }
 
-  async function doPatch() {
-    try {
-      const running = await invoke<boolean>("check_process", { name: hubProcessName });
-      if (running) {
-        addLog("warn", t("log.hub_running"));
-        await invoke("kill_process", { name: hubProcessName });
-        await new Promise((r) => setTimeout(r, 1000));
-      }
-    } catch { /* ignore */ }
-
-    await invoke("patch_hub", { disableSignin, disableUpdate });
-    addLog("success", t("hub.patch_success"));
-    try {
-      const result = await invoke<string>("copy_license");
-      logLicenseResult(t, addLog, result);
-    } catch (e) {
-      addLog("error", `${t("log.license_copy_failed")}: ${e}`);
-    }
-    // Auto-launch Hub after patch
-    try {
-      await invoke("launch_hub");
-      addLog("success", t("log.hub_launched"));
-    } catch (e) {
-      addLog("error", `${t("log.hub_launch_failed")}: ${e}`);
-    }
-  }
-
-  async function handlePatch() {
-    if (!isAdmin) {
-      addLog("warn", t("log.admin_required"));
-      return;
-    }
-    setPatching(true);
-    try {
-      await doPatch();
-    } catch (e) {
-      const err = String(e);
-      // If app.asar not found, prompt user to select Hub location then retry
-      if (err.includes("app.asar not found")) {
-        addLog("warn", t("hub.not_found_hint"));
-        const selected = await handleSelectHubPath();
-        if (selected) {
-          try {
-            await doPatch();
-          } catch (retryErr) {
-            addLog("error", `[Hub] ${retryErr}`);
-          }
-        }
-      } else {
-        addLog("error", `[Hub] ${err}`);
-      }
-    }
-    setPatching(false);
-    await scanHubConfig();
-    await onHubStatusChange();
-    await onRefresh();
-  }
-
-  async function doRestore() {
-    try {
-      const running = await invoke<boolean>("check_process", { name: hubProcessName });
-      if (running) {
-        addLog("warn", t("log.hub_running"));
-        await invoke("kill_process", { name: hubProcessName });
-        await new Promise((r) => setTimeout(r, 1000));
-      }
-    } catch { /* ignore */ }
-
-    await invoke("restore_hub");
-    addLog("success", t("hub.restore_success"));
-  }
-
-  async function handleRestore() {
-    if (!isAdmin) {
-      addLog("warn", t("log.admin_required"));
-      return;
-    }
-    setRestoring(true);
-    try {
-      await doRestore();
-    } catch (e) {
-      const err = String(e);
-      if (err.includes("app.asar not found")) {
-        addLog("warn", t("hub.not_found_hint"));
-        const selected = await handleSelectHubPath();
-        if (selected) {
-          try {
-            await doRestore();
-          } catch (retryErr) {
-            addLog("error", `[Hub] ${retryErr}`);
-          }
-        }
-      } else {
-        addLog("error", `[Hub] ${err}`);
-      }
-    }
-    setRestoring(false);
-    await scanHubConfig();
-    await onHubStatusChange();
-    await onRefresh();
-  }
-
   async function handleRelaunchAsAdmin() {
     await relaunchAsAdmin(t, addLog);
   }
-
-  const isPatched = hubStatus === "patched";
-  // "partial"（例如 asar 已被安装器还原、只剩 resolver/exe fuse 残留）也应允许"恢复原版"
-  const canRestore = hubStatus === "patched" || hubStatus === "partial";
 
   return (
     <Box className="tab-content">
@@ -201,18 +162,6 @@ export default function HubTab({ addLog, licenseStatus, isAdmin, hubStatus, onRe
           sx={{ mb: 1 }}
         >
           {t("app.admin_hint")}
-        </Alert>
-      )}
-
-      {licenseStatus === "missing_signature" && (
-        <Alert severity="warning" icon={<Warning size={18} />} sx={{ mb: 1 }}>
-          {t("hub.license_missing_signature")}
-        </Alert>
-      )}
-
-      {licenseStatus !== "authorized" && licenseStatus !== "missing_signature" && (
-        <Alert severity="info" icon={<Warning size={18} />} sx={{ mb: 1 }}>
-          {t("hub.license_required_hint")}
         </Alert>
       )}
 
@@ -235,7 +184,7 @@ export default function HubTab({ addLog, licenseStatus, isAdmin, hubStatus, onRe
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
           <ShieldCheck size={20} />
           <Typography variant="subtitle1" fontWeight={600}>{t("hub.title")}</Typography>
-          <StatusChip status={hubStatus} />
+          <StatusChip status={guardStatus} />
         </Box>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           {t("hub.desc")}
@@ -262,40 +211,72 @@ export default function HubTab({ addLog, licenseStatus, isAdmin, hubStatus, onRe
 
         <Divider sx={{ my: 1.5 }} />
 
-        {/* Hub 补丁 - 需要许可证已授权 */}
-        <Box sx={{ display: "flex", gap: 1, mb: 2 }}>
-          <Button
-            variant="contained"
-            startIcon={patching ? <CircularProgress size={16} color="inherit" /> : <ShieldCheck size={16} />}
-            disabled={patching || restoring || isPatched || !isAdmin || licenseStatus !== "authorized"}
-            onClick={handlePatch}
-            sx={{ flex: 1 }}
-          >
-            {patching ? t("hub.patching") : t("hub.patch")}
-          </Button>
-          <Button
-            variant="outlined"
-            startIcon={restoring ? <CircularProgress size={16} /> : <ArrowCounterClockwise size={16} />}
-            disabled={patching || restoring || !canRestore || !isAdmin}
-            onClick={handleRestore}
-            sx={{ flex: 1 }}
-          >
-            {restoring ? t("hub.restoring") : t("hub.restore")}
-          </Button>
+        {/* 假 licensing client：Hub 4.x / 3.x 与编辑器统一走这套，不再修改任何 Unity 二进制 */}
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
+          <ShieldCheck size={18} />
+          <Typography variant="body2" fontWeight={600}>{t("guard.title")}</Typography>
+          <StatusChip status={guardStatus} />
         </Box>
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1.5 }}>
+          {guardStatus === "unsupported" ? t("guard.unsupported_desc") : t("guard.desc")}
+        </Typography>
+        {guardStatus !== "unsupported" && (
+          <>
+            <Box sx={{ display: "flex", gap: 1, mb: 1 }}>
+              <Button
+                size="small"
+                variant="contained"
+                sx={{ flex: 1 }}
+                startIcon={guardBusy ? <CircularProgress size={14} color="inherit" /> : <ShieldCheck size={14} />}
+                disabled={guardBusy || guardStatus === "running"}
+                onClick={handleInstallGuard}
+              >
+                {guardStatus === "running" ? t("guard.installed") : t("guard.install")}
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                sx={{ flex: 1 }}
+                startIcon={guardBusy ? <CircularProgress size={14} /> : <ArrowCounterClockwise size={14} />}
+                disabled={guardBusy || guardStatus === "not_installed"}
+                onClick={handleUninstallGuard}
+              >
+                {t("guard.uninstall")}
+              </Button>
+            </Box>
+            {/* 从旧版本（改 client 二进制那套）升级上来时，把编辑器补丁还原掉 */}
+            <Button
+              size="small"
+              variant="text"
+              fullWidth
+              startIcon={restoringAll ? <CircularProgress size={14} /> : <ArrowCounterClockwise size={14} />}
+              disabled={restoringAll || !isAdmin}
+              onClick={handleRestoreAllEditors}
+            >
+              {restoringAll ? t("hub.restoring") : t("guard.restore_editors")}
+            </Button>
+          </>
+        )}
 
         <Divider sx={{ my: 1.5 }} />
 
-        <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, mb: 1.5 }}>
-          <Box sx={{ minWidth: 0 }}>
-            <Typography variant="body2">{t("hub.config_patch")}</Typography>
-            <Typography variant="caption" color="text.secondary">{t("hub.config_patch_desc")}</Typography>
-          </Box>
+        {/* Hub 自身行为开关：与许可无关，写的是 hubConfig.json */}
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 0.5 }}>
+          <Typography variant="body2" fontWeight={600}>{t("hub.config_patch")}</Typography>
           <StatusChip status={hubConfigStatus} />
         </Box>
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
+          {t("hub.config_patch_desc")}
+        </Typography>
 
         <FormControlLabel
-          control={<Switch checked={disableSignin} onChange={(e) => setDisableSignin(e.target.checked)} size="small" />}
+          control={
+            <Switch
+              checked={disableSignin}
+              onChange={(e) => setDisableSignin(e.target.checked)}
+              size="small"
+            />
+          }
           label={
             <Box>
               <Typography variant="body2">{t("hub.disable_signin")}</Typography>
@@ -305,7 +286,13 @@ export default function HubTab({ addLog, licenseStatus, isAdmin, hubStatus, onRe
         />
 
         <FormControlLabel
-          control={<Switch checked={disableUpdate} onChange={(e) => setDisableUpdate(e.target.checked)} size="small" />}
+          control={
+            <Switch
+              checked={disableUpdate}
+              onChange={(e) => setDisableUpdate(e.target.checked)}
+              size="small"
+            />
+          }
           label={
             <Box>
               <Typography variant="body2">{t("hub.disable_update")}</Typography>
@@ -313,6 +300,18 @@ export default function HubTab({ addLog, licenseStatus, isAdmin, hubStatus, onRe
             </Box>
           }
         />
+
+        <Button
+          size="small"
+          variant="contained"
+          fullWidth
+          sx={{ mt: 1 }}
+          startIcon={applyingConfig ? <CircularProgress size={14} color="inherit" /> : <Check size={14} />}
+          disabled={applyingConfig}
+          onClick={handleApplyConfig}
+        >
+          {applyingConfig ? t("hub.patching") : t("hub.apply_config")}
+        </Button>
       </Paper>
     </Box>
   );

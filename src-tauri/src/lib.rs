@@ -1,12 +1,9 @@
-pub mod alf_generator;
 pub mod app_config;
 pub mod commands;
-pub mod config_patcher;
-pub mod il_patch;
-pub mod license;
-pub mod patcher;
+pub mod fake_guard;
+pub mod hub_config;
+pub mod process_util;
 pub mod scanner;
-pub mod ulf_signer;
 pub mod updater;
 
 pub fn run() {
@@ -16,22 +13,22 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_platform,
             commands::scan_unity_editors,
-            commands::check_hub_dll_status,
-            commands::check_hub_config_status,
-            commands::patch_editor_dll,
-            commands::patch_hub,
-            commands::restore_dll,
-            commands::restore_hub,
-            commands::copy_license,
-            commands::check_license_status,
+            commands::get_fake_guard_status,
+            commands::install_fake_guard,
+            commands::uninstall_fake_guard,
+            commands::detect_legacy_upgrade,
+            commands::restore_all_editors,
+            commands::cleanup_legacy_files,
+            commands::is_hub4_installed,
+            commands::get_hub_config_status,
+            commands::get_hub_config_flags,
+            commands::apply_hub_config,
             commands::check_admin,
             commands::relaunch_as_admin,
             commands::check_process,
             commands::kill_process,
             commands::launch_hub,
             commands::open_browser,
-            commands::generate_alf,
-            commands::generate_license_direct,
             commands::get_hub_path,
             commands::select_hub_path,
             commands::reset_hub_path,

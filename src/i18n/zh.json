@@ -6,14 +6,12 @@
     "run_as_admin": "管理员运行"
   },
   "tabs": {
-    "hub": "Unity Hub",
-    "license": "许可证",
-    "editor": "Unity Editor",
+    "service": "许可服务",
     "about": "关于"
   },
   "hub": {
-    "title": "Unity Hub 补丁",
-    "desc": "Hub 配置补丁 + 授权文件检查",
+    "title": "许可服务",
+    "desc": "Unity Hub 与编辑器的许可都由本地许可服务提供，不需要修改 Unity 文件。",
     "patch": "补丁 Hub",
     "restore": "还原 Hub",
     "patching": "正在补丁...",
@@ -24,8 +22,8 @@
     "disable_signin_desc": "跳过 Unity Hub 强制登录要求",
     "disable_update": "屏蔽升级",
     "disable_update_desc": "禁止 Unity Hub 自动检查更新",
-    "config_patch": "Hub 配置",
-    "config_patch_desc": "补丁 app.asar 的登录与更新配置",
+    "config_patch": "Hub 行为",
+    "config_patch_desc": "写入 hubConfig.json，控制 Hub 的登录要求与自动更新",
     "license_missing_signature": "Unity_lic.ulf 缺少 Signature 节点。Unity Licensing Client 会记录 Missing Signature node，并处理为 0 个授权文件。",
     "license_required_hint": "请先在许可证选项卡生成许可证，然后再补丁 Hub。",
     "not_found_hint": "未在默认位置找到 Unity Hub，点击选择 Unity Hub.app / Unity Hub.exe 位置。",
@@ -47,7 +45,8 @@
     "license_status": "许可证状态",
     "license_type": "许可证类型",
     "rsa_private_key": "RSA 私钥 (PEM)",
-    "rsa_private_key_placeholder": "留空则自动生成随机密钥"
+    "rsa_private_key_placeholder": "留空则自动生成随机密钥",
+    "apply_config": "应用（重启 Hub 生效）"
   },
   "editor": {
     "title": "Unity Editor 管理",
@@ -64,6 +63,15 @@
     "version_not_supported": "Unity {version} 未适配，已适配版本：2019, 2020, 2021, 2022, 6000",
     "refresh": "刷新"
   },
+  "guard": {
+    "title": "许可服务（免补丁）",
+    "desc": "用一个本地进程代替 Unity 自带的 licensing client 回答许可查询。Hub 4.x / 3.x 与 2020~6000 各版本编辑器通用，不修改任何 Unity 文件，也不需要 ULF。",
+    "install": "启用",
+    "uninstall": "停用",
+    "installed": "运行中",
+    "restore_editors": "还原所有编辑器补丁",
+    "unsupported_desc": "当前平台还没有验证过这套方案（只在 Windows 上实现）。macOS 的 Unity licensing client 走另一套 IPC 通道，需要单独适配。"
+  },
   "status": {
     "patched": "已补丁",
     "authorized": "已授权",
@@ -74,7 +82,11 @@
     "mismatch": "文件不同",
     "missing_signature": "缺少签名",
     "patched_no_backup": "已补丁，无备份",
-    "partial": "部分完成"
+    "partial": "部分完成",
+    "running": "运行中",
+    "stopped": "已停止",
+    "not_installed": "未安装",
+    "unsupported": "不支持"
   },
   "log": {
     "title": "日志",
@@ -108,5 +120,15 @@
     "changelog": "更新日志",
     "skip": "跳过",
     "cancel": "取消"
+  },
+  "migrate": {
+    "title": "检测到旧版补丁",
+    "desc": "这个版本不再修改 Unity 二进制，改用本地许可服务。可以一键把旧的补丁还原掉并启用新方式。",
+    "patched_editors": "已打补丁的编辑器：{{list}}",
+    "old_guard": "旧的 Hub 4.x 守护（启动项 / 脚本）",
+    "patched_client": "旧的补丁 client 副本（patched-client）",
+    "later": "稍后",
+    "cta": "还原并启用",
+    "running": "处理中…"
   }
 }

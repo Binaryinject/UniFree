@@ -1,5 +1,10 @@
 # Unity Editor DLL 补丁方法
 
+> **⚠️ 3.0.0 起已废弃。** 本文记录的是 2.x 的二进制补丁方案，相关代码（src-tauri/src/patcher.rs 等）已在 3.0.0 中删除。
+> 现行方案见 [fake-licensing-client.md](./fake-licensing-client.md)：不修改任何 Unity 文件，改用本地进程冒充 licensing client。
+> 本文仅作历史参考，其中 ULF 生成、签名锚点等内容不再适用。
+
+
 ## 概述
 
 Unity Editor 使用 `Unity.Licensing.EntitlementResolver.dll`（< 6000.7）或

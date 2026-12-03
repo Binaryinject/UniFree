@@ -14,6 +14,10 @@ const STATUS_MAP: Record<string, { color: StatusColor; key: string }> = {
   missing_signature: { color: "warning", key: "status.missing_signature" },
   patched_no_backup: { color: "warning", key: "status.patched_no_backup" },
   partial: { color: "warning", key: "status.partial" },
+  running: { color: "success", key: "status.running" },
+  stopped: { color: "warning", key: "status.stopped" },
+  not_installed: { color: "info", key: "status.not_installed" },
+  unsupported: { color: "default", key: "status.unsupported" },
 };
 
 interface Props {
