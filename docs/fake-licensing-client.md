@@ -191,14 +191,26 @@ Unity 只接受 `CN=Unity Technologies SF` 的签名，自签名信任链不被�
 
 ## 4. 实现架构
 
-```
-%APPDATA%\UnityHub\fake-guard\
-  fake-client.mjs     常驻 Node 进程，占用 12 根管道并应答许可查询
-  fake-guard.ps1      看门狗，每 5 s 检查 fake-client 是否存活
-  launch-fake.vbs     无窗口启动器（WScript.Shell.Run cmd, 0, False）
+许可服务内嵌在程序自身（`src-tauri/src/fake_service.rs`），`unifree.exe --service` 启动：
 
-%APPDATA%\...\Startup\UnityHub4-FakeClient.vbs   登录自启，拉起看门狗
 ```
+unifree.exe --service
+  ├─ 主线程    单实例锁 + 每 5 s 清一次真 client + 检查停止信号
+  └─ 12 个 accept 线程（api / notifications × 6 个版本后缀）
+       每个连接再开一个线程处理会话
+```
+
+状态文件都放在 `%APPDATA%\UnityHub\fake-guard\`：
+
+| 文件 | 作用 |
+|---|---|
+| `service.pid` | 当前服务进程号（卸载时按它精确结束） |
+| `service.lock` | 单实例锁，`CreateFileW` 以 `FILE_SHARE_NONE` 打开 |
+| `fake-guard.stop` | 出现即优雅退出，启动前会被清掉 |
+| `fake-service.log` | 运行日志（握手、每个请求、连接/断开） |
+
+登录自启写在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`：
+`"<exe 绝对路径>" --service`。不用启动文件夹 / VBS / 计划任务。
 
 ### 4.1 管道占用
 
@@ -211,27 +223,52 @@ const VERSION_SUFFIXES = ["", "-1.19.0", "-1.18.0", "-1.18", "-1.17.4", "-1.17"]
 原因：Hub 会先试带协议后缀的管道，真 client 自己监听 `<name>-<proto>`；我们要抢在它前面
 全部占住，否则 Hub 会连到残留的真 client 拿到真实（未授权）结果。
 
-### 4.2 看门狗
+### 4.3 清杀真 client
 
-```powershell
-while ($true) {
-    if (Test-Path $stopFile) { exit }          # 卸载信号
-    if (-not (Get-FakeClient)) { Start-FakeClient }
-    Start-Sleep -Seconds 5
-}
-```
+Hub 启动时会先拉起 `WindowsApps\...\UnityLicensingClient_V1\Unity.Licensing.Client.exe`，
+它一旦占住管道，假服务就抢不到，Hub 拿到的是「未授权」的真答案。
 
-单实例靠 `fake-guard.lock` 独占打开（`FileShare.None`）——能打开说明没人持有，说明看门狗没在跑。
-比 `Global\` Mutex 可靠（后者在非管理员下会因权限失败而被静默吞掉，导致双实例）。
+主线程每 5 s 扫一次 `Unity.Licensing.Client.exe` 并 `TerminateProcess`，
+用 `seen: HashSet<pid>` 去重，只处理没见过的 pid，避免对同一进程反复操作。
 
-### 4.3 编码陷阱
+**顺序很重要**：必须先确认假服务在监听，再杀真 client。反过来的话，
+Hub 会有一瞬间连不到任何对端，直接判 `NotEntitled` 并清掉
+`licenseVerification.json`（3.x 的宽限期状态）。
+
+### 4.4 完整性级别（最隐蔽的坑）
+
+`src-tauri/app.manifest` 必须是 **`asInvoker`**，不能是 `requireAdministrator`：
+
+- 提权进程创建的命名管道带 High 完整性级别
+- 普通权限的 Hub 连它时被 `NO_WRITE_UP` 策略拒绝，报 `ACCESS_DENIED`
+- 此时**显式写宽松 DACL 也救不回来** —— 试过 `D:P(A;;GA;;;WD)`、加
+  `S:(ML;;NW;;;ME` 强制标签、`SetSecurityInfo` 事后修改，全部无效
+
+改回 `asInvoker`、走系统默认 DACL（创建者 + SYSTEM + Administrators）即可，
+Unity 真 client 也是这么做的。
+
+> 注意 `build.rs` 用 `include_str!` 引入 manifest，**改 manifest 不会触发重编译**。
+> 需要 touch `build.rs` 再构建，否则会拼出旧 manifest + 新二进制的组合，
+> 运行时报 `side-by-side configuration is incorrect`。
+
+### 4.5 幽灵管道
+
+被强杀的提权服务会留下**无持有者、但无法重建**的管道对象：
+`Get-ChildItem \\.\pipe\` 能看到，`handle64` 找不到持有进程，
+连管理员在同一名字上 `CreateNamedPipe` 都返回 `ACCESS_DENIED`。
+
+用户态无法清理，**只能重启**。这也是 3.0.0 坚持 `asInvoker` 的原因之一 ——
+中等完整性进程被强杀时不会留下这种残留。
+
+### 4.6 编码陷阱（PowerShell 时代，保留备查）
+
+内嵌脚本时代踩过的坑，现在运行时已不需要 PowerShell，但改动 `tools/hub4/`
+里的调试脚本时仍然适用：
 
 | 文件类型 | 要求 | 原因 |
 |---|---|---|
 | `.ps1` | **必须 UTF-8 BOM** | PowerShell 5.1 对无 BOM 的 UTF-8 按 ANSI(GBK) 解析，中文注释会破坏引号配对，脚本静默失败 |
 | `.vbs` | **必须纯 ASCII** | 同上，且 VBScript 没有编码声明，`Dim` 行会被前面的乱码注释吃掉 |
-
-`fake_guard.rs` 里的 `with_bom()` 就是为此存在的。
 
 ---
 
@@ -255,16 +292,14 @@ while ($true) {
 
 | 文件 | 作用 |
 |---|---|
-| `src-tauri/src/fake_guard.rs` | 假 client 的安装 / 卸载 / 状态 / 老补丁还原 / 遗留体检 |
+| `src-tauri/src/fake_service.rs` | 许可服务：命名管道服务端 + `0x0C` 分帧 + 协议应答 + 单实例 + 清杀真 client |
+| `src-tauri/src/fake_guard.rs` | 安装 / 卸载 / 状态 / 老补丁还原 / 遗留体检 / 自启注册（`HKCU\...\Run`） |
 | `src-tauri/src/hub_config.rs` | Hub 行为开关（免登录、屏蔽升级），可双向写入 |
-| `src-tauri/src/process_util.rs` | 进程查询/结束（从 patcher 抽出的少数还需要的部分） |
-| `tools/hub4/fake-client.mjs` | 协议应答主体 |
-| `tools/hub4/fake-guard.ps1` | 看门狗 |
-| `tools/hub4/launch-fake.vbs` | 无窗口启动器 |
-| `tools/hub4/install-fake.ps1` / `uninstall-fake.ps1` | 命令行安装/卸载 |
+| `src-tauri/src/process_util.rs` | 进程查询/结束 |
 | `tools/hub4/dump-ipc.mjs` | 命名管道中间人（抓帧） |
 | `tools/hub4/proxy-override.mjs` | 转发 + 改写响应 |
 | `tools/hub4/proxy-hijack.mjs` | 握手转真 client、之后自己应答 |
+| `tools/hub4/fake-client.mjs` | 早期的 Node 版应答实现，保留作协议参考 |
 | `tools/hub4/test-editor-version.ps1` | 装一个编辑器版本 + batchmode 验证许可 |
 
 ### 5.3 命令变化
@@ -357,7 +392,14 @@ running
 processes: guard=86156 client=55588
 ```
 
-### 6.3 install 曾经的两处死锁 / 失效（3.0.0 修复）
+### 6.3 install 曾经的两处死锁 / 失效（PowerShell 时代，Rust 重写后已不存在）
+
+> 这三条记录的是把脚本部署到磁盘再拉起的时代。那时的死锁点是
+> 「同步 command 里 `output()` 等一个死循环进程」。现在的实现直接
+> `Command::new(exe).arg("--service").spawn()`，服务本身是同一个二进制的
+> 另一个进程，不再有脚本文件、BOM、看门狗重启这些问题。
+> 保留下来是因为 ① 仍然适用于任何「UI 线程等长命进程」的写法，
+> ② 万一要回退到脚本方案能省一次排查。
 
 **① `output()` 等待常驻进程 → UI 永久卡在"处理中…"**
 
