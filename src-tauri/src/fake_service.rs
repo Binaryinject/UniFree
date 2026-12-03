@@ -128,9 +128,13 @@ fn computer_name() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_else(|_| "DESKTOP".to_string())
 }
 
-/// 授权组签名（常量，来自抓包）
+/// 授权组签名。
 /// 抓包对照：真 client 的 group 带 `tag`/`type`（空串），Hub 4.x 用 serde 反序列化，
 /// 字段缺失会让整条应答被判失败并回落到 404，所以这几个字段一个都不能省。
+///
+/// `entitlementGroupId` 会原样出现在「关于」对话框的 SERIAL NUMBER 上，所以必须是
+/// `F4-XXXX-...` 这种序号格式；曾经填过 Base64（真 EntitlementLicense.xml 里的
+/// EntitlementGroup Id），结果 SERIAL NUMBER 变成一长串 Base64，且 LICENSE TYPE 不变。
 fn entitlement_group() -> Value {
     json!({
         "productName": "Unity Pro",
@@ -148,8 +152,10 @@ fn entitlement_group() -> Value {
         "organizationId": "",
         "organizationName": "",
         "organizationSlug": "",
-        "namespace": "",
-        "subsGroup": "",
+        "namespace": "unity_editor",
+        "subsGroup": "unity editor",
+        // 真 client 这两个字段是空串（见 ipc-dump.log）；填 "UnityPro"/"EDITOR" 会让编辑器
+        // 走不同的 license 归类分支，反而拿不到 legacy.pro 的能力
         "tag": "",
         "type": "",
         "matchedEntitlements": default_entitlements()
@@ -159,24 +165,42 @@ fn entitlement_group() -> Value {
 /// 授权组里默认授予的 entitlement 集合。
 /// Hub 4.x 的 checkEntitlements 是从 group 的 matchedEntitlements 反推"这个组能用什么"，
 /// 只回响应请求里问到的那几个 id 不够 —— 未列出的能力会被判 not entitled。
+///
+/// **「关于」对话框的 LICENSE TYPE 文本由这组 id 决定**（反编译 `Unity.dll` 得到，
+/// 函数 `sub_180E308A0` 遍历一张 `off_184C5E2E0..0x184C5E440` 的描述符表，
+/// 每个描述符指向一个 entitlement id，命中就追加固定文本）：
+///
+/// | entitlement id                          | 追加的文本                      |
+/// |-----------------------------------------|---------------------------------|
+/// | com.unity.editor.legacy.pro             | `Unity Pro`                     |
+/// | com.unity.editor.legacy.embedded        | `Unity for Embedded Systems`    |
+/// | com.unity.editor.platforms.{ios,android,uwp}.pro | `, iOS Pro` / `, Android Pro` / `, Windows Store Pro` |
+/// | com.unity.editor.watermarks.prototyping | `\nNot for release`             |
+/// | com.unity.editor.watermarks.edu         | `\nFor educational use only`    |
+/// | com.unity.editor.watermarks.trial       | ` (Trial)`                      |
+///
+/// 所以：要显示 `Unity Pro` 必须授予 **`com.unity.editor.legacy.pro`**；
+/// 一旦授予 `legacy.embedded` 就会被覆盖成嵌入式版本（该分支写在 legacy.pro 之后）。
 fn default_entitlements() -> Value {
-    const IDS: [&str; 10] = [
-        "com.unity.editor.ui",
-        "com.unity.editor.cluster",
-        "com.unity.editor.legacy.pro",
-        "com.unity.editor.access.xlts",
-        "com.unity.editor.access.u7-alpha",
-        "com.unity.editor.watermarks.pro",
-        "com.unity.editor.platforms.android.pro",
-        "com.unity.editor.platforms.ios.pro",
-        "com.unity.editor.platforms.windowsstore.pro",
-        "com.unity.editor.platforms.embedded.pro",
-    ];
+    const IDS: [&str; 2] = ["com.unity.editor.ui", "com.unity.editor.legacy.pro"];
     Value::Array(
         IDS.iter()
             .map(|id| json!({ "entitlementId": id, "isPackage": false, "count": 1 }))
             .collect(),
     )
+}
+
+/// 这些 id 一律不主动授予：它们不影响能否打开项目，只会让编辑器在 splash 上
+/// 追加 "Not for release" / "For educational use only" 之类的非正式标记。
+fn is_cosmetic_entitlement(id: &str) -> bool {
+    id.starts_with("com.unity.editor.access.")
+        || id.starts_with("com.unity.editor.platforms.")
+        || id.starts_with("com.unity.editor.watermarks.")
+        // 这个是**最关键的一条**：编辑器启动时会主动请求 legacy.embedded（用于探测嵌入式
+        // 能力），一旦把它回进 matchedEntitlements，`Unity.dll!sub_180E308A0` 里
+        // `legacy.embedded` 的分支就会命中，把已经写好的 "Unity Pro" 覆盖成
+        // "Unity for Embedded Systems"。必须拒绝。
+        || id == "com.unity.editor.legacy.embedded"
 }
 
 /// 握手上下文：Hub 会和自己采集的机器信息比对，所以本机可读的值要真实
@@ -311,6 +335,12 @@ fn respond(req: &Value) -> Value {
                 .collect();
             for (list, is_pkg) in [(&ids, false), (&pkgs, true)] {
                 for e in list {
+                    // 编辑器会把 matchedEntitlements 印在 splash 的 LICENSE TYPE 上，
+                    // access.* / platforms.* / watermarks.* 只会加噪音（"Not for release"
+                    // 之类），Hub 授权判定只认 com.unity.editor.ui，所以这些不回。
+                    if is_cosmetic_entitlement(e) {
+                        continue;
+                    }
                     if !seen.insert(e.clone()) {
                         continue;
                     }
