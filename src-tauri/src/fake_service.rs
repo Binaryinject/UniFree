@@ -211,6 +211,13 @@ fn is_cosmetic_entitlement(id: &str) -> bool {
             | "com.unity.editor.watermarks.prototyping"
             // 追加 " (Trial)"
             | "com.unity.editor.watermarks.trial"
+            // 老编辑器（2020/2021）会把这些平台并进 LICENSE TYPE，
+            // 例如授予后就多出 ", Nintendo 3DS"。现代版本不再需要它们。
+            | "com.unity.editor.platforms.nintendo3ds"
+            | "com.unity.editor.platforms.ps4"
+            | "com.unity.editor.platforms.pzazz"
+            | "com.unity.editor.platforms.vita"
+            | "com.unity.editor.platforms.xboxone"
     ) || id.starts_with("com.unity.editor.access.")
 }
 
@@ -303,19 +310,33 @@ fn respond(req: &Value) -> Value {
             })
         }
 
-        // Hub 3.x 独有：entitlements 是 map，真 client 无授权时回空 map
+        // 老协议（2020/2021 的 licensing client 1.12~1.15 走这条），`entitlements`
+        // 是 `{ id: 值 }` 的 map，而**值本身**就是老编辑器「关于」里的 Serial number：
+        // 早期这里塞 `true` 就直接显示 `Serial number: true`，塞对象则显示为空。
+        // 所以值必须是字符串（序列号）。3.x 是 Electron，`if (entitlements[id])`
+        // 对非空字符串同样为真，两边都成立。
         "EntitlementsRequest" => {
             let wanted: Vec<String> = str_array(req.get("entitlements"));
+            let serial = entitlement_group()["entitlementGroupId"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
             let mut granted = Map::new();
             for e in &wanted {
-                granted.insert(e.clone(), Value::Bool(true));
+                if is_cosmetic_entitlement(e) {
+                    continue;
+                }
+                granted.insert(e.clone(), Value::String(serial.clone()));
             }
             log(format!(
-                "<- EntitlementsRequest id={id} -> 授予 {} 项",
+                "<- EntitlementsRequest id={id} -> 授予 {} 项（请求 {} 项）",
+                granted.len(),
                 wanted.len()
             ));
             json!({
                 "entitlements": Value::Object(granted),
+                // 老编辑器把顶层 serialNumber 直接打进「关于」的 Serial number 行
+                "serialNumber": entitlement_group()["entitlementGroupId"].clone(),
                 "responseCode": 200,
                 "responseStatus": format!("Found {} entitlements", wanted.len()),
                 "messageType": "EntitlementsResponse",
