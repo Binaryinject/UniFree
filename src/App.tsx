@@ -135,6 +135,7 @@ export default function App() {
   // 从旧版本（改 Unity 二进制那套）升级上来时的迁移
   const [legacy, setLegacy] = useState<{ flags: string[]; patchedEditors: string[] } | null>(null);
   const [migrating, setMigrating] = useState(false);
+  const [guardRefreshKey, setGuardRefreshKey] = useState(0);
 
   // 异步检查状态，不阻塞UI
   useEffect(() => {
@@ -210,7 +211,7 @@ export default function App() {
 
   const checkHubStatus = useCallback(async () => {
     try {
-      const status = await invoke<string>("check_hub_dll_status");
+      const status = await invoke<string>("get_hub_install_status");
       setHubStatus(status);
       return status;
     } catch (e) {
@@ -244,7 +245,7 @@ export default function App() {
     } finally {
       setMigrating(false);
       setLegacy(null);
-      void
+      setGuardRefreshKey((k) => k + 1);
       void checkHubStatus();
     }
   }, [addLog, checkHubStatus]);
@@ -277,7 +278,15 @@ export default function App() {
         </Box>
         <Box className="tab-body">
           <Suspense fallback={<TabLoadingFallback />}>
-            {tab === 0 && <HubTab addLog={addLog} isAdmin={isAdmin} hubStatus={hubStatus} onHubStatusChange={checkHubStatus} />}
+            {tab === 0 && (
+              <HubTab
+                addLog={addLog}
+                isAdmin={isAdmin}
+                hubStatus={hubStatus}
+                onHubStatusChange={checkHubStatus}
+                guardRefreshKey={guardRefreshKey}
+              />
+            )}
             {tab === 1 && <AboutTab />}
           </Suspense>
         </Box>

@@ -267,6 +267,16 @@ pub fn get_hub_path() -> String {
     scanner::hub_install_dir().to_string_lossy().to_string()
 }
 
+/// 检查 Unity Hub 是否存在于当前配置或默认安装位置（`found` / `not_found`）
+#[command]
+pub fn get_hub_install_status() -> String {
+    if scanner::hub_install_dir().exists() {
+        "found".into()
+    } else {
+        "not_found".into()
+    }
+}
+
 #[command]
 pub async fn select_hub_path(app: tauri::AppHandle) -> Result<String, String> {
     use tauri_plugin_dialog::{DialogExt, FilePath};

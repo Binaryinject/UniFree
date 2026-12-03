@@ -30,8 +30,10 @@
       {
         "title": "UniFree v3.0.0",
         "width": 680,
-        "height": 520,
-        "resizable": false,
+        "height": 660,
+        "minWidth": 640,
+        "minHeight": 620,
+        "resizable": true,
         "center": true
       }
     ],

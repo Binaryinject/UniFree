@@ -7,17 +7,19 @@ import {
 import { ShieldCheck, ArrowCounterClockwise, Warning, FolderOpen } from "@phosphor-icons/react";
 import type { LogEntry } from "../App";
 import StatusChip from "./StatusChip";
-import { relaunchAsAdmin } from "../utils/actions";
+import { isMac, relaunchAsAdmin } from "../utils/actions";
 
 interface Props {
   addLog: (level: LogEntry["level"], message: string) => void;
   isAdmin: boolean;
   hubStatus: string;
   onHubStatusChange: () => Promise<string | null>;
+  guardRefreshKey?: number;
 }
 
-export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange }: Props) {
-  const { t } = useTranslation();  const [hubPath, setHubPath] = useState<string>("");
+export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange, guardRefreshKey = 0 }: Props) {
+  const { t } = useTranslation();
+  const [hubPath, setHubPath] = useState<string>("");
   const [disableSignin, setDisableSignin] = useState(true);
   const [disableUpdate, setDisableUpdate] = useState(true);
   const [configBusy, setConfigBusy] = useState(false);
@@ -29,7 +31,7 @@ export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange }
     loadHubPath();
     void loadHubConfig();
     void refreshGuard();
-  }, []);
+  }, [guardRefreshKey]);
 
   async function loadHubConfig() {
     try {
@@ -122,7 +124,7 @@ export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange }
       return true;
     } catch (e) {
       // User cancelled or error occurred
-      if (e !== "No file selected" && !String(e).includes("cancelled")) {
+      if (e !== "No file selected" && e !== "No folder selected" && !String(e).includes("cancelled")) {
         addLog("error", `${t("log.select_hub_failed")}: ${e}`);
       }
       return false;
@@ -132,7 +134,7 @@ export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange }
   async function handleResetHubPath() {
     try {
       await invoke("reset_hub_path");
-      setHubPath("");
+      await loadHubPath();
       addLog("info", "Hub path reset to default");
       await onHubStatusChange();
     } catch (e) {
@@ -146,7 +148,7 @@ export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange }
 
   return (
     <Box className="tab-content">
-      {!isAdmin && (
+      {!isMac && !isAdmin && (
         <Alert
           severity="warning"
           icon={<Warning size={18} />}
@@ -297,7 +299,7 @@ export default function HubTab({ addLog, isAdmin, hubStatus, onHubStatusChange }
               variant="text"
               fullWidth
               startIcon={restoringAll ? <CircularProgress size={14} /> : <ArrowCounterClockwise size={14} />}
-              disabled={restoringAll || !isAdmin}
+              disabled={restoringAll || (!isMac && !isAdmin)}
               onClick={handleRestoreAllEditors}
             >
               {restoringAll ? t("hub.restoring") : t("guard.restore_editors")}

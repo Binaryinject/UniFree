@@ -31,6 +31,7 @@ pub fn run() {
             commands::launch_hub,
             commands::open_browser,
             commands::get_hub_path,
+            commands::get_hub_install_status,
             commands::select_hub_path,
             commands::reset_hub_path,
             commands::get_editor_scan_paths,

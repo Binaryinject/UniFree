@@ -19,9 +19,9 @@ Unity Hub / Editor  ──named pipe──>  unifree.exe --service (resident pro
 |---|---|---|
 | Modifies Unity files | client / asar / IL | **none** |
 | Needs a ULF | yes | **no** |
-| Needs admin | yes (writes `Program Files`) | **no** (only when restoring old patches) |
+| Needs admin | yes (writes `Program Files`) | **no** (only when restoring old Windows patches) |
 | After a Unity update | anchors change, re-patch | unaffected (protocol version echoed) |
-| Platforms | Windows + macOS | **Windows only** (see below) |
+| Platforms | Windows + macOS | **Windows + macOS** |
 
 Protocol analysis: [docs/fake-licensing-client.md](docs/fake-licensing-client.md).
 
@@ -44,9 +44,10 @@ Protocol analysis: [docs/fake-licensing-client.md](docs/fake-licensing-client.md
 4. Toggle **Skip sign-in** / **Block auto-update**; switches apply immediately, no confirmation step
 5. Launch Unity Hub — it shows as licensed
 
-Enabling registers the service under
-`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, so after a reboot it is
-already listening before Hub starts.
+Enabling registers login auto-start so the service is already listening before Hub starts:
+
+- **Windows**: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+- **macOS**: `~/Library/LaunchAgents/com.binaryinject.unifree.license-service.plist`
 
 > Upgrading from 2.x: a "Legacy patch detected" dialog appears on first run.
 > Click "Restore and enable" — it restores patched editor clients, cleans up the
@@ -68,12 +69,10 @@ already listening before Hub starts.
 
 | Platform | Status |
 |---|---|
-| Windows | ✅ Complete (Hub 3.x / 4.x + every editor version tested) |
-| macOS | ❌ Not implemented. Unity uses a different IPC channel on macOS; needs its own capture |
+| Windows | ✅ Complete (Named Pipes + `HKCU\...\Run`, Hub 3.x / 4.x + editors 2020–6000) |
+| macOS | ✅ Complete (Unix Domain Sockets `/tmp/Unity-LicenseClient-<user>*.sock` + LaunchAgent, verified on arm64 with Hub 3.22.6 & Editor 6000.3.28f1) |
 
-On macOS the UI hides the license-service section and states it is unsupported.
-2.x had an AOT client patcher for macOS; that code was removed in 3.0.0
-(the old doc [docs/macos-licensing-client.md](docs/macos-licensing-client.md) is kept for reference).
+The legacy 2.x macOS AOT patching notes are kept in [docs/macos-licensing-client.md](docs/macos-licensing-client.md) for historical reference.
 
 ## How it works
 

@@ -18,9 +18,9 @@ Unity Hub / 编辑器  ──命名管道──>  unifree.exe --service（常驻
 |---|---|---|
 | 改 Unity 文件 | 要改 client / asar / IL | **一个都不改** |
 | 需要 ULF | 要 | **不需要** |
-| 需要管理员 | 要（写 `Program Files`） | **不需要**（只在还原旧补丁时用到） |
+| 需要管理员 | 要（写 `Program Files`） | **不需要**（仅 Windows 还原旧补丁时用到） |
 | Unity 升级后 | 锚点变了要重打 | 不受影响（协议版本按请求回显） |
-| 支持范围 | Windows + macOS | **仅 Windows**（macOS 见下） |
+| 支持范围 | Windows + macOS | **Windows + macOS** |
 
 技术细节见 [docs/fake-licensing-client.md](docs/fake-licensing-client.md)。
 
@@ -43,8 +43,10 @@ Unity Hub / 编辑器  ──命名管道──>  unifree.exe --service（常驻
 4. 按需拨动 **免登录** / **屏蔽升级**，开关即时生效，无需确认
 5. 打开 Unity Hub 即可看到已授权
 
-启用后服务会注册到 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，
-开机自动运行，Hub 启动前它已经在监听管道了。
+启用后服务会注册登录自启，开机自动在后台运行，Hub 启动前它已经在监听 IPC 通道了：
+
+- **Windows**：`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+- **macOS**：`~/Library/LaunchAgents/com.binaryinject.unifree.license-service.plist`
 
 > 从 2.x 升级：启动后会弹「检测到旧版补丁」，点"还原并启用"即可。
 > 它会还原被补丁过的编辑器 client、清理旧方案目录、再启用新方案。
@@ -65,11 +67,10 @@ Unity Hub / 编辑器  ──命名管道──>  unifree.exe --service（常驻
 
 | 平台 | 状态 |
 |---|---|
-| Windows | ✅ 完整实现（Hub 3.x / 4.x + 全部编辑器版本） |
-| macOS | ❌ 未实现。Unity 在 macOS 上走另一套 IPC 通道，需要单独抓包适配 |
+| Windows | ✅ 完整实现（命名管道 + `HKCU\...\Run`，Hub 3.x / 4.x + 2020~6000 编辑器） |
+| macOS | ✅ 完整实现（Unix Domain Socket `/tmp/Unity-LicenseClient-<user>*.sock` + LaunchAgent，已在 arm64 + Hub 3.22.6 / 编辑器 6000.3.28f1 实测通过） |
 
-macOS 上 UI 会隐藏许可服务入口并提示"尚未支持"。2.x 曾用 AOT client 补丁支持 macOS，
-该代码已在 3.0.0 移除（旧文档 [docs/macos-licensing-client.md](docs/macos-licensing-client.md) 保留作参考）。
+2.x 时代的 macOS AOT 补丁文档 [docs/macos-licensing-client.md](docs/macos-licensing-client.md) 保留作为历史参考。
 
 ## 工作原理
 

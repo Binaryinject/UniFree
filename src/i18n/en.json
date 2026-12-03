@@ -23,7 +23,7 @@
     "disable_update": "Block Updates",
     "disable_update_desc": "Disable Unity Hub auto-update check",
     "config_patch": "Hub behavior",
-    "config_patch_desc": "Toggles write to hubConfig.json immediately; restart Unity Hub to apply",
+    "config_patch_desc": "Toggles write to Hub Settings / hubConfig.json immediately; restart Unity Hub to apply",
     "license_missing_signature": "Unity_lic.ulf is missing the Signature node. Unity Licensing Client logs this as Missing Signature node and processes 0 license files.",
     "license_required_hint": "Please generate a license in the License tab first, then patch Hub.",
     "not_found_hint": "Unity Hub not found in default location. Click to select the Unity Hub.app / Unity Hub.exe location.",
@@ -69,8 +69,8 @@
     "install": "Enable",
     "uninstall": "Disable",
     "installed": "Running",
-    "restore_editors": "Restore all editor patches",
-    "unsupported_desc": "Not verified on this platform yet (Windows only). The macOS licensing client uses a different IPC channel and needs separate work."
+    "restore_editors": "Restore all legacy patches (Hub / Editors)",
+    "unsupported_desc": "The local license service is not supported on this platform yet (Windows and macOS are supported)."
   },
   "status": {
     "patched": "Patched",

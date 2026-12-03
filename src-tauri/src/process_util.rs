@@ -15,7 +15,7 @@ fn backup_path(client_path: &Path) -> PathBuf {
     p
 }
 
-/// `patched`（存在 .bak）/ `clean` / `not_found` / `unknown`
+/// `patched`（存在备份或旧版 macOS shim）/ `clean` / `not_found` / `unknown`
 pub fn get_editor_client_status(client_path: &str) -> String {
     let path = Path::new(client_path);
     if !path.exists() {
@@ -23,6 +23,19 @@ pub fn get_editor_client_status(client_path: &str) -> String {
     }
     if backup_path(path).exists() {
         return "patched".into();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if crate::fake_guard::macos_backup_path(path).exists() {
+            return "patched".into();
+        }
+        if path
+            .parent()
+            .map(|d| d.join("Unity.Licensing.Client.real").exists())
+            .unwrap_or(false)
+        {
+            return "patched".into();
+        }
     }
     "clean".into()
 }
@@ -66,7 +79,12 @@ pub fn check_process_running(name: &str) -> bool {
             found
         }
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        // 用 libproc 取完整可执行路径，避开 macOS pgrep -x 的 15 字符进程名截断限制
+        crate::fake_service::process_exists_by_name(name)
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
     {
         std::process::Command::new("pgrep")
             .arg("-x")
@@ -78,12 +96,11 @@ pub fn check_process_running(name: &str) -> bool {
 }
 
 pub fn kill_process(name: &str) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
-        // 直接用 ToolHelp + TerminateProcess，不再拉 taskkill 子进程
         crate::fake_service::kill_processes_by_name(name);
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
     {
         std::process::Command::new("pkill")
             .arg(name)

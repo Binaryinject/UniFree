@@ -447,38 +447,51 @@ param : 无法将"param"项识别为 cmdlet、函数或脚本文件
 
 ## 7. Hub 行为开关
 
-与许可无关，写的是 `%APPDATA%\UnityHub\hubConfig.json`：
+与许可无关，写的是 UnityHub 数据目录下的 `Settings`（持久层，优先级高于云端刷新与 `services-config.json`）以及 `hubConfig.json`（兼容 Hub 4.x）：
+
+- Windows：`%APPDATA%\UnityHub\Settings` + `%APPDATA%\UnityHub\hubConfig.json`
+- macOS：`~/Library/Application Support/UnityHub/Settings` + `~/Library/Application Support/UnityHub/hubConfig.json`
 
 ```json
 {
   "hubDisableSignInRequired": true,   // 免登录：不强制登录也能进项目
-  "hubDisableAutoUpdate": true        // 屏蔽升级：Hub 4.x 日志会打
-                                      // updater: auto update disabled by this deployment
+  "hubDisableAutoUpdate": true        // 屏蔽升级：AutoUpdater 初始化即禁用
 }
 ```
+
+> 仅写 `hubConfig.json` 在 Hub 3.x 上会在云端配置刷新时被整份覆盖（`PollingClient#refreshDataInner`），同时写入 `Settings` 后双端 Hub 3.x / 4.x 均持久生效。
 
 3.0.0 的实现 `hub_config.rs` 支持**双向写入**（2.x 的 `config_patcher.rs` 只能设 true，
 取消勾选无效），改完需要重启 Hub 生效。
 
 ---
 
-## 8. macOS 现状
+## 8. macOS 实现
 
-**未实现**。`fake_guard::supported()` 返回 `cfg!(target_os = "windows")`：
+**已实现并实测通过**（macOS arm64 + Unity Hub 3.22.6 + Editor 6000.3.28f1）。`fake_guard::supported()` 返回 `cfg!(any(target_os = "windows", target_os = "macos"))`。
 
-```rust
-status()   → macOS 返回 "unsupported"
-install()  → 返回 "当前平台尚未支持：假 licensing client 只在 Windows 上验证过"
-```
+与 Windows 的对照如下：
 
-UI 在 macOS 上隐藏整个按钮区，只显示一句说明。
+| 机制 | Windows | macOS |
+|---|---|---|
+| IPC 传输 | 命名管道 `\\.\pipe\Unity-LicenseClient-<user><suffix>` | Unix Domain Socket `/tmp/Unity-LicenseClient-<user><suffix>.sock` |
+| 分帧符与协议 | `0x0C`（Form Feed）+ 明文 JSON | **完全一致**（实测确认） |
+| `licenseFilePath` | `C:\ProgramData\Unity\Unity_lic.ulf` | `/Library/Application Support/Unity/Unity_lic.ulf` |
+| 单实例锁 | `CreateFileW(FILE_SHARE_NONE)` | `flock(LOCK_EX \| LOCK_NB)` |
+| 状态与日志目录 | `%APPDATA%\UnityHub\fake-guard\` / `fake-service.log` | `~/Library/Application Support/UnityHub/fake-guard/` / `fake-service.log` |
+| 登录自启 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` | LaunchAgent `~/Library/LaunchAgents/com.binaryinject.unifree.license-service.plist` |
+| 清杀真 client | ToolHelp32 + `TerminateProcess` | `libproc`（`proc_listallpids` + `proc_pidpath`，避开 `pgrep -x` 15 字符截断）+ `SIGKILL` |
+| 通道防抢占 | 命名管道由内核持有 | 记录每个 `.sock` 的 `inode`，巡检若被真 client `unlink`/覆盖立即重绑 |
+| 旧版 2.x 还原 | 还原编辑器目录旁 `*.bak` | 额外还原 `~/Library/Application Support/UniFree/backups/` 包外备份及 `Unity.Licensing.Client.real` 包装脚本 |
 
-原因：Windows 上 Unity 用命名管道，macOS 大概率是 unix domain socket 或 FIFO，
-`0x0C` 分帧是否一致也未验证。要适配需要一台 Mac 抓一次真实流量。
+实测结果（Apple M2 Pro / macOS arm64）：
 
-注意：2.x 的 `patcher.rs` 里有 macOS AOT client 补丁路径（`MACOS_AOT_VALIDATE_SIG_ANCHOR`），
-3.0.0 删掉之后 **macOS 目前没有任何可用方案**。旧文档 `docs/macos-licensing-client.md`
-保留作为历史参考。
+- `unifree --probe` 17 个 Unix Socket 端点全部 `OK`；
+- Unity 6000.3.28f1 `-batchmode -quit -createProject` 退出码 **0**，日志显示 `Product: Unity Pro / Type: ULF / Expiration: Unlimited`（并成功解析全部包授权）；
+- Unity Hub 3.22.6 在真 client 被清理后自动切入本地服务完成 `1.18.3` 握手；
+- 收到 `fake-guard.stop` 或 `SIGTERM` 后优雅退出，自动清理自身持有的 `.sock` 文件与 `service.pid`。
+
+旧文档 `docs/macos-licensing-client.md` 仍保留作为 2.x AOT 补丁历史参考。
 
 ---
 
