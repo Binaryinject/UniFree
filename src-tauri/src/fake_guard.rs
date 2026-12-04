@@ -103,11 +103,17 @@ pub fn status() -> String {
     }
 }
 
-/// 运行中的服务是否处于管理员提权状态（仅 Windows 有效；提权服务会拒绝普通权限 Unity Hub 的命名管道连接）
+/// 运行中的服务是否处于高于桌面 Shell 的提权状态（仅 Windows 有效；
+/// 当桌面 Shell 为普通权限而服务提权时，普通权限 Unity Hub 连接命名管道会被拒）
 pub fn service_elevated() -> bool {
     #[cfg(target_os = "windows")]
     {
         if !service_running() {
+            return false;
+        }
+        // 桌面 Shell 自身已提权（如内置 Administrator 或关闭 UAC）时，
+        // Unity Hub 与服务同级运行，不存在权限不匹配。
+        if crate::fake_service::is_shell_elevated() {
             return false;
         }
         let Ok(text) = fs::read_to_string(guard_dir().join("service.pid")) else {
@@ -368,7 +374,9 @@ fn start_service() -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         let exe = exe_path()?;
-        if crate::fake_service::is_current_process_elevated() {
+        let need_de_elevate = crate::fake_service::is_current_process_elevated()
+            && !crate::fake_service::is_shell_elevated();
+        if need_de_elevate {
             crate::fake_service::spawn_de_elevated(&exe, "--service")?;
         } else {
             let mut cmd = Command::new(&exe);

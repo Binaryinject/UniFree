@@ -361,6 +361,15 @@ fn find_shell_pid() -> Option<u32> {
     fallback
 }
 
+/// 桌面 Shell（`explorer.exe`）本身是否处于提权状态。
+/// 当系统关闭了 UAC 或使用内置 `Administrator` 账号登录时，Shell 与用户正常启动的
+/// Unity Hub 同处于高完整性级别，不存在跨完整性级别管道被拒的问题。
+pub fn is_shell_elevated() -> bool {
+    find_shell_pid()
+        .and_then(is_pid_elevated)
+        .unwrap_or(false)
+}
+
 /// 从提权进程中借用桌面 Shell（`explorer.exe`）的非提权主令牌拉起服务，
 /// 确保服务运行在中完整性级别（Medium Integrity），普通权限的 Unity Hub 才能连接管道。
 pub fn spawn_de_elevated(exe: &Path, arg: &str) -> Result<(), String> {
@@ -446,8 +455,8 @@ pub fn run() -> ! {
         "=== fake service started (pid={}) ===",
         std::process::id()
     ));
-    if is_current_process_elevated() {
-        log("WARNING: service started elevated (High integrity); ordinary-privilege Unity Hub may get ACCESS_DENIED on named pipes");
+    if is_current_process_elevated() && !is_shell_elevated() {
+        log("WARNING: service started elevated (High integrity) while desktop shell is non-elevated; ordinary-privilege Unity Hub may get ACCESS_DENIED on named pipes");
     }
 
     let base = format!("Unity-LicenseClient-{}", user_name());

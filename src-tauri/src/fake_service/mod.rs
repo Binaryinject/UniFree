@@ -23,8 +23,8 @@ pub use macos::{
 };
 #[cfg(windows)]
 pub use windows::{
-    is_current_process_elevated, is_pid_elevated, kill_processes_by_name, probe, run,
-    spawn_de_elevated,
+    is_current_process_elevated, is_pid_elevated, is_shell_elevated, kill_processes_by_name, probe,
+    run, spawn_de_elevated,
 };
 
 #[cfg(all(not(windows), not(target_os = "macos")))]
