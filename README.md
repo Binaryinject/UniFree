@@ -39,7 +39,7 @@ Protocol analysis: [docs/fake-licensing-client.md](docs/fake-licensing-client.md
 ## Quick start
 
 1. Download the latest release (`*-setup.exe` for Windows, `*_aarch64.dmg` for Apple Silicon macOS)
-2. Launch **UniFree** (**no administrator needed**; on macOS, drag `UniFree.app` into `/Applications` first)
+2. Launch **UniFree** (**no administrator needed**; on macOS, drag `UniFree.app` into `/Applications` first — since the macOS build is ad-hoc signed without Apple notarization, if Gatekeeper says it is damaged/unverified after downloading via a browser, run `xattr -cr /Applications/UniFree.app` once)
 3. Open the **License Service** tab → click **Enable**
 4. Toggle **Bypass Sign-in** / **Block Updates**; switches apply immediately (restart Hub to take effect)
 5. Launch Unity Hub — it shows as licensed

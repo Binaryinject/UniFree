@@ -38,7 +38,7 @@ Unity Hub / 编辑器  ──命名管道 (Win) / Unix Socket (macOS)──>  un
 ## 快速开始
 
 1. 从 [Releases](https://github.com/Binaryinject/UniFree/releases) 下载最新版（Windows 选 `*-setup.exe`，Apple Silicon macOS 选 `*_aarch64.dmg`）
-2. 启动 **UniFree**（**不需要管理员**；macOS 建议先将 `UniFree.app` 拖入 `/Applications`）
+2. 启动 **UniFree**（**不需要管理员**；macOS 请先将 `UniFree.app` 拖入 `/Applications` —— 因未购买 Apple 开发者公证，经浏览器下载首次打开如提示“已损坏”或无法验证开发者，执行一次 `xattr -cr /Applications/UniFree.app` 即可）
 3. 进入 **许可服务** 选项卡 → 点 **"启用服务"**
 4. 按需拨动 **免登录** / **屏蔽升级**，开关即时生效（重启 Unity Hub 生效）
 5. 打开 Unity Hub 即可看到已授权
