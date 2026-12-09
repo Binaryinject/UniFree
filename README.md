@@ -29,7 +29,7 @@ Protocol analysis: [docs/fake-licensing-client.md](docs/fake-licensing-client.md
 
 - **License service** — a local process impersonates the licensing client; works for Hub and editors, no ULF
 - **Covers 2020 → 6000** — one implementation for protocol 1.12 → 1.19
-- **Skip sign-in** — writes Hub `Settings` & `hubConfig.json`, no forced login (survives cloud refresh)
+- **Skip sign-in** — writes Hub `Settings`, `settings.json` & `hubConfig.json`, no forced login (works on Hub 3.15.x / 3.22+ / 4.x and survives cloud refresh)
 - **Block auto-update** — Hub stops checking for updates
 - **Automatic migration** — detects 2.x leftovers (Hub & editors), restores patches, then enables the new approach
 - **No runtime dependencies** — the service lives inside the app binary; no PowerShell, Node or VBS
@@ -112,10 +112,10 @@ implementation covers 1.12 through 1.19; versioned suffixes
 
 ### Hub behavior
 
-Written to both `Settings` (persistent user layer that overrides cloud refresh in Hub 3.x) and `hubConfig.json` (Hub 4.x):
+Written to `Settings` (Hub 3.22+ / 4.x persistent user layer), `settings.json` (`hubSettings` layer, required for Hub 3.15.x where `electronSettings.get()` was not awaited), and `hubConfig.json` (if present):
 
-- **Windows**: `%APPDATA%\UnityHub\Settings` & `%APPDATA%\UnityHub\hubConfig.json`
-- **macOS**: `~/Library/Application Support/UnityHub/Settings` & `~/Library/Application Support/UnityHub/hubConfig.json`
+- **Windows**: `%APPDATA%\UnityHub\Settings`, `%APPDATA%\UnityHub\settings.json` & `%APPDATA%\UnityHub\hubConfig.json`
+- **macOS**: `~/Library/Application Support/UnityHub/Settings`, `~/Library/Application Support/UnityHub/settings.json` & `~/Library/Application Support/UnityHub/hubConfig.json`
 
 ```json
 { "hubDisableSignInRequired": true, "hubDisableAutoUpdate": true }

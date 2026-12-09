@@ -72,7 +72,7 @@ pub async fn cleanup_legacy_files() -> Vec<String> {
 /// 当前开关值：(免登录, 禁用自动更新)
 #[command]
 pub fn get_hub_config_flags() -> (bool, bool) {
-    hub_config::read_flags().unwrap_or((false, false))
+    hub_config::sync_and_read_flags().unwrap_or((false, false))
 }
 
 #[command]

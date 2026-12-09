@@ -447,10 +447,10 @@ param : 无法将"param"项识别为 cmdlet、函数或脚本文件
 
 ## 7. Hub 行为开关
 
-与许可无关，写的是 UnityHub 数据目录下的 `Settings`（持久层，优先级高于云端刷新与 `services-config.json`）以及 `hubConfig.json`（兼容 Hub 4.x）：
+与许可无关，写的是 UnityHub 数据目录下的 `Settings`（Hub 3.22+ / 4.x 持久层）、`settings.json`（`hubSettings` 持久层，兼容漏写 `await electronSettings.get()` 导致忽略 `Settings` 的 Hub 3.15.x）以及 `hubConfig.json`（若存在）：
 
-- Windows：`%APPDATA%\UnityHub\Settings` + `%APPDATA%\UnityHub\hubConfig.json`
-- macOS：`~/Library/Application Support/UnityHub/Settings` + `~/Library/Application Support/UnityHub/hubConfig.json`
+- Windows：`%APPDATA%\UnityHub\Settings` + `%APPDATA%\UnityHub\settings.json` + `%APPDATA%\UnityHub\hubConfig.json`
+- macOS：`~/Library/Application Support/UnityHub/Settings` + `~/Library/Application Support/UnityHub/settings.json` + `~/Library/Application Support/UnityHub/hubConfig.json`
 
 ```json
 {
@@ -459,7 +459,7 @@ param : 无法将"param"项识别为 cmdlet、函数或脚本文件
 }
 ```
 
-> 仅写 `hubConfig.json` 在 Hub 3.x 上会在云端配置刷新时被整份覆盖（`PollingClient#refreshDataInner`），同时写入 `Settings` 后双端 Hub 3.x / 4.x 均持久生效。
+> 仅写 `hubConfig.json` 在 Hub 3.x 上会被跳过或覆盖；仅写 `Settings` 在 Hub 3.15.x 上因官方 `localSettings.js` 漏写 `await electronSettings.get()` 而被 `Object.assign` 丢弃；同时写入 `Settings` 与 `settings.json` 后，Hub 3.15.x / 3.22+ / 4.x 均持久生效。
 
 3.0.0 的实现 `hub_config.rs` 支持**双向写入**（2.x 的 `config_patcher.rs` 只能设 true，
 取消勾选无效），改完需要重启 Hub 生效。

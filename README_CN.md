@@ -28,7 +28,7 @@ Unity Hub / 编辑器  ──命名管道 (Win) / Unix Socket (macOS)──>  un
 
 - **许可服务** - 本地进程冒充 licensing client，Hub 与编辑器通用，免 ULF
 - **覆盖 2020 ~ 6000** - 协议 1.12 → 1.19 一套实现通吃
-- **免登录** - 写入 Hub `Settings` 与 `hubConfig.json`，不被云端刷新覆盖，不强制登录也能进项目
+- **免登录** - 写入 Hub `Settings`、`settings.json` 与 `hubConfig.json`，兼容 Hub 3.15.x / 3.22+ / 4.x，不被云端刷新覆盖，不强制登录也能进项目
 - **屏蔽升级** - 禁止 Hub 自动检查更新
 - **自动迁移** - 从 2.x 升上来会检测旧版 Hub 与编辑器补丁，一键还原 + 启用新方案
 - **零运行时依赖** - 服务内嵌在程序自身，不需要 PowerShell / Node / VBS
@@ -106,10 +106,10 @@ UpdateLicenseRequestV2           → 202 Request accepted
 
 ### Hub 行为
 
-同时写入 `Settings`（持久层，优先级高于云端刷新，避免 Hub 3.x 云端覆盖）与 `hubConfig.json`（兼容 Hub 4.x）：
+同时写入 `Settings`（Hub 3.22+ / 4.x 持久层）、`settings.json`（`hubSettings` 持久层，兼容漏写 `await electronSettings.get()` 的 Hub 3.15.x）与 `hubConfig.json`（若存在）：
 
-- **Windows**：`%APPDATA%\UnityHub\Settings` 与 `%APPDATA%\UnityHub\hubConfig.json`
-- **macOS**：`~/Library/Application Support/UnityHub/Settings` 与 `~/Library/Application Support/UnityHub/hubConfig.json`
+- **Windows**：`%APPDATA%\UnityHub\Settings`、`%APPDATA%\UnityHub\settings.json` 与 `%APPDATA%\UnityHub\hubConfig.json`
+- **macOS**：`~/Library/Application Support/UnityHub/Settings`、`~/Library/Application Support/UnityHub/settings.json` 与 `~/Library/Application Support/UnityHub/hubConfig.json`
 
 ```json
 { "hubDisableSignInRequired": true, "hubDisableAutoUpdate": true }
