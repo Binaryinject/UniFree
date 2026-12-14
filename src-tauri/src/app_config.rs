@@ -8,6 +8,10 @@ pub struct AppConfig {
     pub hub_install_path: Option<String>,
     #[serde(default)]
     pub editor_scan_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_disable_signin: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_disable_update: Option<bool>,
 }
 
 /// 进程内配置缓存，避免每次命令都重新读盘+解析 JSON
@@ -44,6 +48,11 @@ pub fn load() -> AppConfig {
     cfg
 }
 
+/// 直接从磁盘读取最新配置（绕过进程内缓存），供跨进程的后台服务使用。
+pub fn load_fresh() -> AppConfig {
+    load_from_disk()
+}
+
 pub fn save(config: &AppConfig) -> Result<(), String> {
     let path = config_path();
     if let Some(parent) = path.parent() {
@@ -77,4 +86,16 @@ pub fn reset_hub_install_path() -> Result<(), String> {
 
 pub fn get_editor_scan_paths() -> Vec<String> {
     load().editor_scan_paths
+}
+
+pub fn get_hub_flags_fresh() -> (Option<bool>, Option<bool>) {
+    let cfg = load_fresh();
+    (cfg.hub_disable_signin, cfg.hub_disable_update)
+}
+
+pub fn set_hub_flags(disable_signin: bool, disable_update: bool) -> Result<(), String> {
+    let mut config = load_from_disk();
+    config.hub_disable_signin = Some(disable_signin);
+    config.hub_disable_update = Some(disable_update);
+    save(&config)
 }

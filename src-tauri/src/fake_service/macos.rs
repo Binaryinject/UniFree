@@ -500,10 +500,21 @@ pub fn run() -> ! {
     }
 
     let stop_file = state_dir().join("fake-guard.stop");
+    let mut ticks = 0u32;
     loop {
         if STOP_REQUESTED.load(Ordering::SeqCst) || stop_file.exists() {
             break;
         }
+        if ticks % 6 == 0 {
+            let repaired = crate::hub_config::ensure_persisted_flags();
+            if !repaired.is_empty() {
+                log(format!(
+                    "restored hub config flags in {}",
+                    repaired.join(", ")
+                ));
+            }
+        }
+        ticks = ticks.wrapping_add(1);
         if kill_real_clients(&mut seen) > 0 {
             thread::sleep(Duration::from_millis(100));
         }

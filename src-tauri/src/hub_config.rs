@@ -127,11 +127,23 @@ fn sync_legacy_settings_in_dir(dir: &Path) {
     }
 }
 
-/// 同步旧版配置（若有）并返回当前开关状态。
+/// 从旧版（如 UniFree 3.0.1 仅写 `Settings`）升级时，将 `Settings` 里已配置的开关
+/// 自动回填到 `settings.json`，确保 Hub 3.15.x 无需手动重拨开关即可生效；
+/// 同时若 `app_config` 尚未记录过开关意图，则继承并持久化当前状态供后台服务兜底。
 pub fn sync_and_read_flags() -> Option<(bool, bool)> {
     let dir = crate::scanner::hub_app_data();
     sync_legacy_settings_in_dir(&dir);
-    read_flags_in_dir(&dir)
+    let flags = read_flags_in_dir(&dir);
+    if let Some((signin, update)) = flags {
+        let (saved_signin, saved_update) = crate::app_config::get_hub_flags_fresh();
+        if saved_signin.is_none() || saved_update.is_none() {
+            let _ = crate::app_config::set_hub_flags(
+                saved_signin.unwrap_or(signin),
+                saved_update.unwrap_or(update),
+            );
+        }
+    }
+    flags
 }
 
 fn write_flags_to_file(
@@ -204,6 +216,7 @@ pub fn set_flags(disable_signin: bool, disable_update: bool) -> Result<String, S
     }
 
     set_flags_in_dir(&hub_dir, disable_signin, disable_update)?;
+    crate::app_config::set_hub_flags(disable_signin, disable_update)?;
 
     let mut applied = Vec::new();
     if disable_signin {
@@ -217,6 +230,73 @@ pub fn set_flags(disable_signin: bool, disable_update: bool) -> Result<String, S
     } else {
         format!("已启用：{}（重启 Hub 生效）", applied.join(" + "))
     })
+}
+
+fn file_matches_flags(path: &Path, expected_signin: bool, expected_update: bool) -> bool {
+    let Some(obj) = read_json_object(path) else {
+        return false;
+    };
+    obj.get(KEY_DISABLE_SIGNIN).and_then(|v| v.as_bool()) == Some(expected_signin)
+        && obj.get(KEY_DISABLE_UPDATE).and_then(|v| v.as_bool()) == Some(expected_update)
+}
+
+/// 供后台服务周期性兜底的核心逻辑：
+/// - 优先使用 `desired`（来自 `UniFree/config.json` 持久化的用户意图）；
+/// - 若某项为 `None`（从未通过新版 GUI 设置），则尝试从 Hub 现有配置推导；
+/// - 仅当文件缺失（且至少一项为 `true`）或字段与期望值不一致时才写盘，平时零写盘、零日志。
+/// 返回本次被修复的文件名列表（如 `["Settings", "settings.json", "hubConfig.json"]`）。
+fn ensure_persisted_flags_in_dir(
+    dir: &Path,
+    desired: (Option<bool>, Option<bool>),
+) -> (Vec<&'static str>, Option<(bool, bool)>) {
+    if !dir.exists() {
+        return (Vec::new(), None);
+    }
+
+    let disk_flags = read_flags_in_dir(dir);
+    let target_signin = desired.0.or_else(|| disk_flags.map(|(s, _)| s));
+    let target_update = desired.1.or_else(|| disk_flags.map(|(_, u)| u));
+
+    let (Some(signin), Some(update)) = (target_signin, target_update) else {
+        return (Vec::new(), None);
+    };
+
+    let inferred_to_save = if desired.0.is_none() || desired.1.is_none() {
+        Some((signin, update))
+    } else {
+        None
+    };
+
+    let mut repaired = Vec::new();
+    let create_if_missing = signin || update;
+    for (name, create) in [
+        ("Settings", create_if_missing),
+        ("settings.json", create_if_missing),
+        ("hubConfig.json", false),
+    ] {
+        let path = dir.join(name);
+        if !path.exists() && !create {
+            continue;
+        }
+        if !file_matches_flags(&path, signin, update)
+            && write_flags_to_file(&path, signin, update, create).is_ok()
+        {
+            repaired.push(name);
+        }
+    }
+
+    (repaired, inferred_to_save)
+}
+
+/// 后台服务兜底检测：若 Hub 配置文件被云端刷新、升级或重装覆盖，自动按用户设定恢复。
+pub fn ensure_persisted_flags() -> Vec<&'static str> {
+    let dir = crate::scanner::hub_app_data();
+    let desired = crate::app_config::get_hub_flags_fresh();
+    let (repaired, inferred) = ensure_persisted_flags_in_dir(&dir, desired);
+    if let Some((signin, update)) = inferred {
+        let _ = crate::app_config::set_hub_flags(signin, update);
+    }
+    repaired
 }
 
 #[cfg(test)]
@@ -341,5 +421,41 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn ensure_persisted_flags_repairs_clobbered_or_missing_files() {
+        let dir = temp_test_dir("watchdog");
+        // 模拟 Hub 云端刷新把 hubConfig.json 覆盖为空对象，且 settings.json 丢失
+        fs::write(dir.join("hubConfig.json"), "{}").unwrap();
+        fs::write(dir.join("Settings"), r#"{"hubDisableSignInRequired":false}"#).unwrap();
+
+        let (repaired, inferred) = ensure_persisted_flags_in_dir(&dir, (Some(true), Some(true)));
+        assert_eq!(repaired, vec!["Settings", "settings.json", "hubConfig.json"]);
+        assert_eq!(inferred, None);
+
+        // 再次巡检应无任何写盘（幂等）
+        let (repaired2, _) = ensure_persisted_flags_in_dir(&dir, (Some(true), Some(true)));
+        assert!(repaired2.is_empty());
+
+        // 若用户显式关闭两项，服务也尊重 false 意图
+        let (repaired3, _) = ensure_persisted_flags_in_dir(&dir, (Some(false), Some(false)));
+        assert_eq!(repaired3, vec!["Settings", "settings.json", "hubConfig.json"]);
+        assert_eq!(read_flags_in_dir(&dir), Some((false, false)));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_persisted_flags_inherits_from_existing_hub_files_when_desired_is_none() {
+        let dir = temp_test_dir("watchdog-inherit");
+        // 模拟 3.0.1 升级用户未打开 GUI 直接跑后台服务
+        fs::write(dir.join("Settings"), r#"{"hubDisableSignInRequired":true}"#).unwrap();
+
+        let (repaired, inferred) = ensure_persisted_flags_in_dir(&dir, (None, None));
+        assert_eq!(repaired, vec!["Settings", "settings.json"]);
+        assert_eq!(inferred, Some((true, false)));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

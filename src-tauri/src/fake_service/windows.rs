@@ -483,6 +483,15 @@ pub fn run() -> ! {
         if ticks % 10 == 0 {
             kill_real_clients(&mut seen);
         }
+        if ticks % 60 == 0 {
+            let repaired = crate::hub_config::ensure_persisted_flags();
+            if !repaired.is_empty() {
+                log(format!(
+                    "restored hub config flags in {}",
+                    repaired.join(", ")
+                ));
+            }
+        }
         ticks = ticks.wrapping_add(1);
         thread::sleep(Duration::from_millis(500));
     }
