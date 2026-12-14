@@ -29,7 +29,7 @@ Protocol analysis: [docs/fake-licensing-client.md](docs/fake-licensing-client.md
 
 - **License service** — a local process impersonates the licensing client; works for Hub and editors, no ULF
 - **Covers 2020 → 6000** — one implementation for protocol 1.12 → 1.19
-- **Skip sign-in** — writes Hub `Settings`, `settings.json` & `hubConfig.json`, no forced login (works on Hub 3.15.x / 3.22+ / 4.x and survives cloud refresh)
+- **Skip sign-in** — writes Hub `Settings`, `settings.json` & `hubConfig.json` with a 30s service watchdog that auto-restores clobbered flags (works on Hub 3.15.x / 3.22+ / 4.x)
 - **Block auto-update** — Hub stops checking for updates
 - **Automatic migration** — detects 2.x leftovers (Hub & editors), restores patches, then enables the new approach
 - **No runtime dependencies** — the service lives inside the app binary; no PowerShell, Node or VBS
@@ -62,6 +62,7 @@ Enabling registers login auto-start so the service is already listening before H
 |---|---|---|---|
 | Hub 4.0.2 (Windows) | 1.19.0 | 1.19 | license page shows PRO with start/expiry dates |
 | Hub 3.22.5 (Windows) / 3.22.6 (macOS) | 1.18.3 | 1.18.3 | licensed |
+| Hub 3.15.4 (Windows) | 1.17.4 | 1.17.4 | sign-in bypassed & auto-update disabled |
 | Editor 6000.3.28f1 (Windows & macOS arm64) | 1.19.0 | 1.19 | `Product: Unity Pro / ULF` |
 | Editor 2022.3.62f1 | 1.16.2 | 1.16.2 | serial assigned |
 | Editor 2021.3.45f1 | 1.15.4 | 1.15.4 | serial assigned |
@@ -120,6 +121,8 @@ Written to `Settings` (Hub 3.22+ / 4.x persistent user layer), `settings.json` (
 ```json
 { "hubDisableSignInRequired": true, "hubDisableAutoUpdate": true }
 ```
+
+Your toggle choices are also persisted in UniFree's own config (`%APPDATA%\UniFree\config.json` on Windows, `~/Library/Application Support/UniFree/config.json` on macOS). The background service checks on startup and every 30 seconds, automatically restoring any file overwritten by a Hub update or cloud refresh (while respecting explicit `false` toggles).
 
 ### CLI (without the GUI)
 

@@ -28,7 +28,7 @@ Unity Hub / 编辑器  ──命名管道 (Win) / Unix Socket (macOS)──>  un
 
 - **许可服务** - 本地进程冒充 licensing client，Hub 与编辑器通用，免 ULF
 - **覆盖 2020 ~ 6000** - 协议 1.12 → 1.19 一套实现通吃
-- **免登录** - 写入 Hub `Settings`、`settings.json` 与 `hubConfig.json`，兼容 Hub 3.15.x / 3.22+ / 4.x，不被云端刷新覆盖，不强制登录也能进项目
+- **免登录** - 写入 Hub `Settings`、`settings.json` 与 `hubConfig.json` 并由后台服务每 30 秒巡检兜底，兼容 Hub 3.15.x / 3.22+ / 4.x，被云端刷新或升级覆写后自动恢复
 - **屏蔽升级** - 禁止 Hub 自动检查更新
 - **自动迁移** - 从 2.x 升上来会检测旧版 Hub 与编辑器补丁，一键还原 + 启用新方案
 - **零运行时依赖** - 服务内嵌在程序自身，不需要 PowerShell / Node / VBS
@@ -59,6 +59,7 @@ Unity Hub / 编辑器  ──命名管道 (Win) / Unix Socket (macOS)──>  un
 |---|---|---|---|
 | Hub 4.0.2（Windows） | 1.19.0 | 1.19 | 许可证页显示 PRO，含起止日期 |
 | Hub 3.22.5（Windows）/ 3.22.6（macOS） | 1.18.3 | 1.18.3 | 授权通过 |
+| Hub 3.15.4（Windows） | 1.17.4 | 1.17.4 | 免登录与屏蔽升级生效 |
 | 编辑器 6000.3.28f1（Windows & macOS arm64） | 1.19.0 | 1.19 | `Product: Unity Pro / ULF` |
 | 编辑器 2022.3.62f1 | 1.16.2 | 1.16.2 | 序列号已分配 |
 | 编辑器 2021.3.45f1 | 1.15.4 | 1.15.4 | 序列号已分配 |
@@ -114,6 +115,8 @@ UpdateLicenseRequestV2           → 202 Request accepted
 ```json
 { "hubDisableSignInRequired": true, "hubDisableAutoUpdate": true }
 ```
+
+开关意图会同步持久化到 UniFree 自身配置（Windows：`%APPDATA%\UniFree\config.json`，macOS：`~/Library/Application Support/UniFree/config.json`）。后台许可服务在启动时及每隔 30 秒巡检一次，一旦检测到 Hub 配置文件被云端刷新、升级或重装覆写/丢失，会自动按设定补写恢复（同样尊重显式关闭）。
 
 ### 命令行（不走 GUI）
 
