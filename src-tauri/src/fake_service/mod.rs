@@ -177,7 +177,13 @@ fn default_entitlements() -> Value {
 }
 
 /// 这些 id 一律不主动授予：它们不影响能否打开项目，只会污染「关于」的 LICENSE TYPE 文本。
+/// 例外：Hub 4.0.2 用 `com.unity.editor.access.xlts` 判断是否允许安装新的
+/// Extended LTS 版本（2022.3.76f1 等），过滤掉会弹「您目前没有此 Unity 编辑器
+/// 版本的许可访问权限」。这个 access 项必须放行；`access.u7-alpha` 仍不授予。
 fn is_cosmetic_entitlement(id: &str) -> bool {
+    if id == "com.unity.editor.access.xlts" {
+        return false;
+    }
     matches!(
         id,
         "com.unity.editor.legacy.embedded"
@@ -450,7 +456,8 @@ mod tests {
                 "com.unity.editor.watermarks.trial",
                 "com.unity.editor.watermarks.edu",
                 "com.unity.editor.watermarks.prototyping",
-                "com.unity.editor.access.xlts"
+                "com.unity.editor.access.xlts",
+                "com.unity.editor.access.u7-alpha"
             ],
             "packageEntitlementIds": ["com.unity.pkg.demo"],
             "id": "3"
@@ -471,7 +478,9 @@ mod tests {
         assert!(ids.contains(&"com.unity.pkg.demo"));
         assert!(!ids.contains(&"com.unity.editor.legacy.embedded"));
         assert!(!ids.contains(&"com.unity.editor.watermarks.trial"));
-        assert!(!ids.contains(&"com.unity.editor.access.xlts"));
+        // Hub 4.0.2 安装 Extended LTS 时会检查这两项，必须放行，否则报“没有此编辑器版本的许可访问权限”
+        assert!(ids.contains(&"com.unity.editor.access.xlts"));
+        assert!(!ids.contains(&"com.unity.editor.access.u7-alpha"));
     }
 
     #[test]
