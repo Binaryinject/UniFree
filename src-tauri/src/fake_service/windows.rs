@@ -1,6 +1,6 @@
 //! Windows 后端：Named Pipe + ToolHelp32 + FILE_SHARE_NONE 单实例锁。
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::windows::ffi::OsStrExt;
@@ -11,12 +11,18 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_PIPE_CONNECTED, HANDLE, HWND,
+    CloseHandle, GetLastError, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, HWND, LocalFree,
+};
+use windows::Win32::NetworkManagement::NetManagement::{
+    FILTER_NORMAL_ACCOUNT, MAX_PREFERRED_LENGTH, NetApiBufferFree, NetUserEnum, USER_INFO_0,
+};
+use windows::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows::Win32::Security::{
-    DuplicateTokenEx, GetTokenInformation, SecurityImpersonation, TokenElevation, TokenPrimary,
-    TOKEN_ACCESS_MASK, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY,
-    TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_QUERY,
+    DuplicateTokenEx, GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+    SecurityImpersonation, TokenElevation, TokenPrimary, TOKEN_ACCESS_MASK, TOKEN_ADJUST_DEFAULT,
+    TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_QUERY,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FlushFileBuffers, ReadFile, WriteFile, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ,
@@ -142,14 +148,125 @@ fn kill_real_clients(seen: &mut HashSet<u32>) -> usize {
     killed
 }
 
+unsafe fn pwstr_to_string(p: PWSTR) -> Option<String> {
+    if p.is_null() {
+        return None;
+    }
+    let mut len = 0usize;
+    unsafe {
+        while *p.0.add(len) != 0 && len < 1024 {
+            len += 1;
+        }
+        Some(String::from_utf16_lossy(std::slice::from_raw_parts(p.0, len)))
+    }
+}
+
+/// 枚举本机所有本地普通用户（排除内置服务/访客等账户）。
+/// 编辑器 / Jenkins 等 CI 进程可能跑在别的账户下，需要为这些账户也占住管道。
+fn local_users() -> Vec<String> {
+    let mut names = Vec::new();
+    unsafe {
+        let mut buf: *mut u8 = std::ptr::null_mut();
+        let mut read = 0u32;
+        let mut total = 0u32;
+        let status = NetUserEnum(
+            PCWSTR::null(),
+            0,
+            FILTER_NORMAL_ACCOUNT,
+            &mut buf,
+            MAX_PREFERRED_LENGTH,
+            &mut read,
+            &mut total,
+            None,
+        );
+        if status == 0 && !buf.is_null() {
+            let entries = std::slice::from_raw_parts(buf as *const USER_INFO_0, read as usize);
+            for e in entries {
+                if let Some(name) = pwstr_to_string(e.usri0_name) {
+                    let name = name.trim().to_string();
+                    if !name.is_empty() {
+                        names.push(name);
+                    }
+                }
+            }
+            let _ = NetApiBufferFree(Some(buf as *const core::ffi::c_void));
+        }
+    }
+    names
+}
+
+/// 读取 `extra-users.txt`（`#` 开头为注释，每行一个用户名）。
+/// 先读服务账户自己的 `%APPDATA%\UnityHub\fake-guard\extra-users.txt`，
+/// 再读机器级的 `%ProgramData%\UniFree\extra-users.txt` —— 域账户、账户名与
+/// `USERNAME` 不一致等无法自动枚举的情况由它补上。
+fn extra_users() -> Vec<String> {
+    let mut paths = vec![state_dir().join("extra-users.txt")];
+    if let Ok(pd) = std::env::var("ProgramData") {
+        if !pd.trim().is_empty() {
+            paths.push(Path::new(&pd).join("UniFree").join("extra-users.txt"));
+        }
+    }
+    let mut out = Vec::new();
+    for path in paths {
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            out.push(line.to_string());
+        }
+    }
+    out
+}
+
+/// 服务应当监听的全部用户名：当前用户 + 本机所有本地用户 + extra-users.txt。
+fn service_usernames() -> Vec<String> {
+    let mut set = BTreeSet::new();
+    set.insert(user_name());
+    for u in local_users() {
+        set.insert(u);
+    }
+    for u in extra_users() {
+        set.insert(u);
+    }
+    set.into_iter().collect()
+}
+
+/// 管道安全描述符：允许本机任何账户（Everyone）读写。
+/// 服务本身以 asInvoker（Medium 完整性）运行，其他账户的编辑器 / CI 进程
+/// 才能连上我们占的 `\\.\pipe\Unity-LicenseClient-<user>`。
+fn pipe_security_descriptor() -> Option<PSECURITY_DESCRIPTOR> {
+    let sddl: Vec<u16> = "D:(A;;GA;;;WD)\0".encode_utf16().collect();
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            PCWSTR(sddl.as_ptr()),
+            SDDL_REVISION_1,
+            &mut sd,
+            None,
+        )
+        .ok()?;
+    }
+    Some(sd)
+}
+
 fn pipe_server(name: String, notify_only: bool) {
     let full = format!(r"\\.\pipe\{name}");
     let wide = to_wide(OsStr::new(&full));
     let mut logged_ready = false;
 
     loop {
-        // 与 Unity 真 client 一致：不传安全描述符，用系统默认 DACL（asInvoker 进程下
-        // 不会出现 High 完整性级别挡住普通权限 Hub 的问题）。
+        // 显式 DACL 允许 Everyone，跨账户（如 CI 的 jenkins 用户）也能连；
+        // 服务保持 asInvoker（Medium 完整性），不出现 High IL 挡住普通进程的问题。
+        let sd = pipe_security_descriptor();
+        let sa = sd.as_ref().map(|d| SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: d.0,
+            bInheritHandle: false.into(),
+        });
         let handle = unsafe {
             CreateNamedPipeW(
                 PCWSTR(wide.as_ptr()),
@@ -159,9 +276,14 @@ fn pipe_server(name: String, notify_only: bool) {
                 65536,
                 65536,
                 0,
-                None,
+                sa.as_ref().map(|a| a as *const SECURITY_ATTRIBUTES),
             )
         };
+        if let Some(d) = sd {
+            unsafe {
+                let _ = LocalFree(HLOCAL(d.0));
+            }
+        }
         if handle.is_invalid() {
             let err = unsafe { GetLastError() };
             log(format!("create pipe {name} failed: {}", err.0));
@@ -257,6 +379,10 @@ fn acquire_single_instance() -> HANDLE {
 pub fn probe() -> ! {
     let user = user_name();
     log("=== pipe probe start ===");
+    log(format!(
+        "users: {}",
+        service_usernames().join(", ")
+    ));
     for notify in [false, true] {
         for suffix in VERSION_SUFFIXES {
             let name = if notify {
@@ -293,6 +419,24 @@ pub fn probe() -> ! {
     }
     log("=== pipe probe done ===");
     std::process::exit(0);
+}
+
+/// 为用户名集合里每个还没有线程的账户启动管道监听线程
+fn spawn_user_pipes(spawned: &mut HashSet<String>, users: &[String]) {
+    for user in users {
+        if !spawned.insert(user.clone()) {
+            continue;
+        }
+        let base = format!("Unity-LicenseClient-{user}");
+        for suffix in VERSION_SUFFIXES {
+            let name = format!("{base}{suffix}");
+            thread::spawn(move || pipe_server(name, false));
+        }
+        for suffix in VERSION_SUFFIXES {
+            let name = format!("{base}-notifications{suffix}");
+            thread::spawn(move || pipe_server(name, true));
+        }
+    }
 }
 
 /// 查询令牌是否处于管理员提权状态（High integrity）
@@ -459,15 +603,14 @@ pub fn run() -> ! {
         log("WARNING: service started elevated (High integrity) while desktop shell is non-elevated; ordinary-privilege Unity Hub may get ACCESS_DENIED on named pipes");
     }
 
-    let base = format!("Unity-LicenseClient-{}", user_name());
-    for suffix in VERSION_SUFFIXES {
-        let name = format!("{base}{suffix}");
-        thread::spawn(move || pipe_server(name, false));
-    }
-    for suffix in VERSION_SUFFIXES {
-        let name = format!("{base}-notifications{suffix}");
-        thread::spawn(move || pipe_server(name, true));
-    }
+    // 当前用户 + 本机全部本地账户 + extra-users.txt 里的账户都占住管道：
+    // CI / Jenkins 之类的 batchmode 进程往往跑在另一个 Windows 账户下。
+    let mut spawned: HashSet<String> = HashSet::new();
+    spawn_user_pipes(&mut spawned, &service_usernames());
+    log(format!(
+        "listening users: {}",
+        spawned.iter().cloned().collect::<Vec<_>>().join(", ")
+    ));
 
     thread::sleep(Duration::from_millis(400));
     let stop_file = state_dir().join("fake-guard.stop");
@@ -484,6 +627,14 @@ pub fn run() -> ! {
             kill_real_clients(&mut seen);
         }
         if ticks % 60 == 0 {
+            let before = spawned.len();
+            spawn_user_pipes(&mut spawned, &service_usernames());
+            if spawned.len() > before {
+                log(format!(
+                    "new users joined: {}",
+                    spawned.iter().cloned().collect::<Vec<_>>().join(", ")
+                ));
+            }
             let repaired = crate::hub_config::ensure_persisted_flags();
             if !repaired.is_empty() {
                 log(format!(
@@ -494,5 +645,37 @@ pub fn run() -> ! {
         }
         ticks = ticks.wrapping_add(1);
         thread::sleep(Duration::from_millis(500));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn service_usernames_includes_current_user() {
+        let users = service_usernames();
+        assert!(users.contains(&user_name()), "当前用户不在监听列表: {users:?}");
+    }
+
+    #[test]
+    fn local_users_enumerates_current_user() {
+        let users = local_users();
+        let me = user_name();
+        assert!(
+            users.iter().any(|u| u.eq_ignore_ascii_case(&me)),
+            "当前用户 {me} 不在本地用户列表: {users:?}"
+        );
+    }
+
+    #[test]
+    fn pipe_sddl_converts() {
+        let sd = pipe_security_descriptor();
+        assert!(sd.is_some(), "SDDL 转换失败");
+        if let Some(sd) = sd {
+            unsafe {
+                let _ = LocalFree(HLOCAL(sd.0));
+            }
+        }
     }
 }

@@ -48,6 +48,17 @@ Unity Hub / 编辑器  ──命名管道 (Win) / Unix Socket (macOS)──>  un
 - **Windows**：`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
 - **macOS**：`~/Library/LaunchAgents/com.binaryinject.unifree.license-service.plist`
 
+> **多账户 / CI（Jenkins 等用其他 Windows 用户跑 batchmode）**
+> Windows 上服务会为**当前用户 + 本机所有本地账户 + `extra-users.txt` 里列出的账户**同时占住
+> `\\.\pipe\Unity-LicenseClient-<user><suffix>` 管道（每个账户 12 个端点），管道 DACL 允许本机
+> 其他账户连接。所以即使用 `jenkins` 之类的账户运行 `Unity.exe -batchmode`，只要服务已在任意
+> 账户会话中运行，就能连到它。
+> 无法自动枚举的账户（域账户等）把用户名逐行写进
+> `%APPDATA%\UnityHub\fake-guard\extra-users.txt`（或机器级 `%ProgramData%\UniFree\extra-users.txt`），
+> 服务每 30 秒巡检一次，新出现的账户也会被自动补上管道。
+> 注意：`HKCU\...\Run` 只在**当前用户交互登录**时触发；纯 CI 机器没有交互登录时，需要手动或在
+> CI 任务里先运行一次 `unifree.exe --service`（无窗口常驻）。
+
 > 从 2.x 升级：启动后会弹「检测到旧版补丁」，点"还原并启用"即可。
 > 它会还原被补丁过的 Unity Hub 与编辑器文件、清理旧方案目录、再启用新方案。
 > Windows 还原 `Program Files` 下文件需要管理员权限；macOS 若还原 `Unity Hub.app` 被系统拦截，
@@ -69,7 +80,7 @@ Unity Hub / 编辑器  ──命名管道 (Win) / Unix Socket (macOS)──>  un
 
 | 平台 | 状态 |
 |---|---|
-| Windows | ✅ 完整实现（命名管道 + `HKCU\...\Run`，Hub 3.x / 4.x + 2020~6000 编辑器） |
+| Windows | ✅ 完整实现（命名管道多账户 + `HKCU\...\Run`，Hub 3.x / 4.x + 2020~6000 编辑器） |
 | macOS | ✅ 完整实现（Unix Domain Socket `/tmp/Unity-LicenseClient-<user>*.sock` + LaunchAgent，已在 arm64 + Hub 3.22.6 / 编辑器 6000.3.28f1 实测通过） |
 
 2.x 时代的 macOS AOT 补丁文档 [docs/macos-licensing-client.md](docs/macos-licensing-client.md) 保留作为历史参考。
@@ -81,7 +92,7 @@ Unity Hub / 编辑器  ──命名管道 (Win) / Unix Socket (macOS)──>  un
 Unity 的 `Unity.Licensing.Client` 通过本地 IPC 提供许可，协议是**明文 JSON**，
 帧分隔符是 `0x0C`（不是换行）：
 
-- **Windows**：命名管道 `\\.\pipe\Unity-LicenseClient-<user><suffix>`（共 12 个端点）
+- **Windows**：命名管道 `\\.\pipe\Unity-LicenseClient-<user><suffix>`（每个本机账户 12 个端点；DACL 允许 Everyone）
 - **macOS**：Unix Domain Socket `/tmp/Unity-LicenseClient-<user><suffix>.sock`（共 17 个端点，带 inode 巡检防抢占自愈）
 
 服务占住同名端点，按协议回应：

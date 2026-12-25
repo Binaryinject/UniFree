@@ -49,6 +49,17 @@ Enabling registers login auto-start so the service is already listening before H
 - **Windows**: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
 - **macOS**: `~/Library/LaunchAgents/com.binaryinject.unifree.license-service.plist`
 
+> **Multiple accounts / CI (Jenkins etc. running batchmode as another Windows user)**
+> On Windows the service listens on `\\.\pipe\Unity-LicenseClient-<user><suffix>` for the
+> **current user + every local account + every name in `extra-users.txt`** (12 endpoints per
+> account), with a `D:(A;;GA;;;WD)` DACL so other local accounts can connect. A batchmode
+> `Unity.exe` running as `jenkins` reaches the service as long as it runs in any session.
+> Add non-enumerable accounts (domain users etc.) one per line to
+> `%APPDATA%\UnityHub\fake-guard\extra-users.txt` or the machine-wide
+> `%ProgramData%\UniFree\extra-users.txt`; accounts are re-enumerated every 30s.
+> Note: `HKCU\...\Run` only fires on an interactive logon; on headless CI machines start
+> `unifree.exe --service` once (e.g. from the CI job) or host it as a boot task/service.
+
 > Upgrading from 2.x: a "Legacy patch detected" dialog appears on first run.
 > Click "Restore and enable" — it restores patched Unity Hub and editor files,
 > cleans up old directories, then installs the new service. On Windows, restoring
@@ -72,7 +83,7 @@ Enabling registers login auto-start so the service is already listening before H
 
 | Platform | Status |
 |---|---|
-| Windows | ✅ Complete (Named Pipes + `HKCU\...\Run`, Hub 3.x / 4.x + editors 2020–6000) |
+| Windows | ✅ Complete (Named Pipes for all local accounts + `HKCU\...\Run`, Hub 3.x / 4.x + editors 2020–6000) |
 | macOS | ✅ Complete (Unix Domain Sockets `/tmp/Unity-LicenseClient-<user>*.sock` + LaunchAgent, verified on arm64 with Hub 3.22.6 & Editor 6000.3.28f1) |
 
 The legacy 2.x macOS AOT patching notes are kept in [docs/macos-licensing-client.md](docs/macos-licensing-client.md) for historical reference.
@@ -84,7 +95,7 @@ The legacy 2.x macOS AOT patching notes are kept in [docs/macos-licensing-client
 Unity's `Unity.Licensing.Client` serves licenses over local IPC using
 **plain JSON**, with `0x0C` (form feed) as the frame delimiter — not newline:
 
-- **Windows**: named pipes `\\.\pipe\Unity-LicenseClient-<user><suffix>` (12 endpoints)
+- **Windows**: named pipes `\\.\pipe\Unity-LicenseClient-<user><suffix>` (12 endpoints per local account; DACL allows Everyone)
 - **macOS**: Unix domain sockets `/tmp/Unity-LicenseClient-<user><suffix>.sock` (17 endpoints, with inode self-healing if overwritten)
 
 The service occupies those endpoints and speaks the protocol:

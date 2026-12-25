@@ -223,6 +223,31 @@ const VERSION_SUFFIXES = ["", "-1.19.0", "-1.18.0", "-1.18", "-1.17.4", "-1.17"]
 原因：Hub 会先试带协议后缀的管道，真 client 自己监听 `<name>-<proto>`；我们要抢在它前面
 全部占住，否则 Hub 会连到残留的真 client 拿到真实（未授权）结果。
 
+#### 4.1.1 多账户（issue #19：CI / Jenkins 的 batchmode）
+
+编辑器按 `Unity-LicenseClient-<USERNAME>` 找服务端。3.0.4 只监听安装者自己的 `USERNAME`，
+当 Unity 以另一个 Windows 账户（例如 Jenkins 服务账户 `jenkins`）跑 batchmode 时：
+
+1. `[Licensing::IpcConnector] Channel LicenseClient-jenkins doesn't exist`
+2. 编辑器自己拉起真 client（`Code 10` 说明那个真 client 被旧版补丁改过，但这不是根因）
+3. 真 client 读不到 token / 旧 ULF 签名无效 → `500`、`404 com.unity.editor.headless`
+4. `IsPro: 0`、`No valid Unity Editor license found`，batchmode 退出码 1
+
+3.0.5 起：
+
+- 服务启动时枚举 **当前用户 + `NetUserEnum(FILTER_NORMAL_ACCOUNT)` 返回的所有本地用户 +
+  `extra-users.txt` 中列出的用户名**，为每个用户名各建 12 条管道（api + notifications × 6 个后缀）
+- 主循环每 30 秒重新枚举一次，新出现的账户自动补建管道
+- Win32 管道传入 SDDL `D:(A;;GA;;;WD)` 安全描述符，允许本机所有账户连接
+  （进程仍是 asInvoker / Medium 完整性，不会触发 4.4 的 High IL 问题）
+- `extra-users.txt` 两个位置：`%APPDATA%\UnityHub\fake-guard\extra-users.txt`、
+  `%ProgramData%\UniFree\extra-users.txt`，每行一个用户名，`#` 开头为注释
+
+限制：`HKCU\...\Run` 只在安装该服务的用户**交互登录**时触发。若 CI 机器没有任何交互
+登录（Jenkins 以服务账户运行且无人登录桌面），服务不会自动启动 —— 需要在该机器上先运行
+`unifree.exe --service`（CI 任务里起一次即可），或自行用开机计划任务 / Windows 服务托管
+同一个 `--service` 进程。
+
 ### 4.3 清杀真 client
 
 Hub 启动时会先拉起 `WindowsApps\...\UnityLicensingClient_V1\Unity.Licensing.Client.exe`，
@@ -242,10 +267,11 @@ Hub 会有一瞬间连不到任何对端，直接判 `NotEntitled` 并清掉
 - 提权进程创建的命名管道带 High 完整性级别
 - 普通权限的 Hub 连它时被 `NO_WRITE_UP` 策略拒绝，报 `ACCESS_DENIED`
 - 此时**显式写宽松 DACL 也救不回来** —— 试过 `D:P(A;;GA;;;WD)`、加
-  `S:(ML;;NW;;;ME` 强制标签、`SetSecurityInfo` 事后修改，全部无效
+  `S:(ML;;NW;;;ME)` 强制标签、`SetSecurityInfo` 事后修改，全部无效（High IL 管道的强制
+  标签挡 Medium 客户端，DACL 改不动这一点）
 
-改回 `asInvoker`、走系统默认 DACL（创建者 + SYSTEM + Administrators）即可，
-Unity 真 client 也是这么做的。
+改回 `asInvoker`（Medium 完整性）。此时显式 DACL 可正常生效：4.1.1 用
+`D:(A;;GA;;;WD)` 让其他账户（CI 的 jenkins 等）也能连接。
 
 > 注意 `build.rs` 用 `include_str!` 引入 manifest，**改 manifest 不会触发重编译**。
 > 需要 touch `build.rs` 再构建，否则会拼出旧 manifest + 新二进制的组合，
