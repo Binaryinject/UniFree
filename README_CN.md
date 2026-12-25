@@ -59,6 +59,13 @@ Unity Hub / 编辑器  ──命名管道 (Win) / Unix Socket (macOS)──>  un
 > 注意：`HKCU\...\Run` 只在**当前用户交互登录**时触发；纯 CI 机器没有交互登录时，需要手动或在
 > CI 任务里先运行一次 `unifree.exe --service`（无窗口常驻）。
 
+> **macOS 多账户 / CI**：`/tmp/Unity-LicenseClient-<user>*.sock` 会同时为**当前用户 + 本机所有本地账户（UID ≥ 500）
+> + `extra-users.txt` 里的名字**绑定，权限 `0666` 允许本机其他账户连接，并每 30 秒重新枚举。
+> 额外用户名写入 `~/Library/Application Support/UnityHub/fake-guard/extra-users.txt` 或
+> `/Library/Application Support/UniFree/extra-users.txt`（每行一个，`#` 为注释）。
+> LaunchAgent 是按用户注册的：无交互登录的 CI 账户需要自己启动一次
+> `/Applications/UniFree.app/Contents/MacOS/unifree --service`。
+
 > 从 2.x 升级：启动后会弹「检测到旧版补丁」，点"还原并启用"即可。
 > 它会还原被补丁过的 Unity Hub 与编辑器文件、清理旧方案目录、再启用新方案。
 > Windows 还原 `Program Files` 下文件需要管理员权限；macOS 若还原 `Unity Hub.app` 被系统拦截，

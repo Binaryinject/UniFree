@@ -1,6 +1,6 @@
 //! macOS 后端：Unix Domain Socket + libproc + flock 单实例锁 + inode 防抢占自愈。
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
@@ -299,6 +299,91 @@ fn endpoints(user: &str) -> Vec<(String, PathBuf, bool)> {
     out
 }
 
+
+/// 本机所有本地用户（UID >= 500，排除 `_` 开头的系统守护账户）。
+/// macOS 的 socket 名是 `Unity-LicenseClient-<user>`，CI / batchmode 若以
+/// 另一个本地账户运行，就需要为那个账户名也占住端点。
+fn local_users() -> Vec<String> {
+    let mut names = Vec::new();
+    unsafe {
+        libc::setpwent();
+        loop {
+            let pw = libc::getpwent();
+            if pw.is_null() {
+                break;
+            }
+            let uid = (*pw).pw_uid;
+            // 普通本地账户 UID 从 500/501 起；`nobody`(65534 / -2) 等排除
+            if !(*pw).pw_name.is_null() && uid >= 500 && uid < 65000 {
+                let name = std::ffi::CStr::from_ptr((*pw).pw_name)
+                    .to_string_lossy()
+                    .trim()
+                    .to_string();
+                if !name.is_empty() && !name.starts_with('_') {
+                    names.push(name);
+                }
+            }
+        }
+        libc::endpwent();
+    }
+    names
+}
+
+/// 读取 `extra-users.txt`（`#` 开头为注释，每行一个用户名）。
+/// 先读服务账户自己的 `~/Library/Application Support/UnityHub/fake-guard/extra-users.txt`，
+/// 再读机器级的 `/Library/Application Support/UniFree/extra-users.txt`。
+fn extra_users() -> Vec<String> {
+    let paths = vec![
+        state_dir().join("extra-users.txt"),
+        PathBuf::from("/Library/Application Support/UniFree/extra-users.txt"),
+    ];
+    let mut out = Vec::new();
+    for path in paths {
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            out.push(line.to_string());
+        }
+    }
+    out
+}
+
+/// 服务应当监听的全部用户名：当前用户 + 本机所有本地用户 + extra-users.txt。
+fn service_usernames() -> Vec<String> {
+    let mut set = BTreeSet::new();
+    set.insert(user_name());
+    for u in local_users() {
+        set.insert(u);
+    }
+    for u in extra_users() {
+        set.insert(u);
+    }
+    set.into_iter().collect()
+}
+
+/// 为新增用户名创建其全部 socket（api + notifications × VERSION_SUFFIXES）。
+fn spawn_user_sockets(
+    spawned: &mut HashSet<String>,
+    users: &[String],
+    sockets: &mut Vec<ManagedSocket>,
+) {
+    for user in users {
+        if !spawned.insert(user.clone()) {
+            continue;
+        }
+        for (name, path, notify) in endpoints(user) {
+            let mut sock = ManagedSocket::new(name, path, notify);
+            sock.bind_and_spawn();
+            sockets.push(sock);
+        }
+    }
+}
+
 struct ManagedSocket {
     name: String,
     path: PathBuf,
@@ -327,7 +412,8 @@ impl ManagedSocket {
                 return false;
             }
         };
-        let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o755));
+        // 同机其他本地账户（如 CI 的 jenkins）也要能连上：socket 需对其它用户可读写
+        let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o666));
         let _ = listener.set_nonblocking(true);
 
         self.ino = fs::metadata(&self.path).map(|m| m.ino()).ok();
@@ -490,14 +576,14 @@ pub fn run() -> ! {
         thread::sleep(Duration::from_millis(200));
     }
 
-    let user = user_name();
-    let mut sockets: Vec<ManagedSocket> = endpoints(&user)
-        .into_iter()
-        .map(|(name, path, notify)| ManagedSocket::new(name, path, notify))
-        .collect();
-    for sock in &mut sockets {
-        sock.bind_and_spawn();
-    }
+    // 当前用户 + 本机所有本地用户 + extra-users.txt：CI / batchmode 可能以另一个账户运行。
+    let mut spawned: HashSet<String> = HashSet::new();
+    let mut sockets: Vec<ManagedSocket> = Vec::new();
+    spawn_user_sockets(&mut spawned, &service_usernames(), &mut sockets);
+    log(format!(
+        "listening users: {}",
+        spawned.iter().cloned().collect::<Vec<_>>().join(", ")
+    ));
 
     let stop_file = state_dir().join("fake-guard.stop");
     let mut ticks = 0u32;
@@ -506,6 +592,15 @@ pub fn run() -> ! {
             break;
         }
         if ticks % 6 == 0 {
+            // 每 30 秒重新枚举本地用户，新出现的账户自动补建 socket
+            let before = spawned.len();
+            spawn_user_sockets(&mut spawned, &service_usernames(), &mut sockets);
+            if spawned.len() > before {
+                log(format!(
+                    "new users joined: {}",
+                    spawned.iter().cloned().collect::<Vec<_>>().join(", ")
+                ));
+            }
             let repaired = crate::hub_config::ensure_persisted_flags();
             if !repaired.is_empty() {
                 log(format!(
@@ -542,6 +637,30 @@ pub fn run() -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn endpoints_cover_all_suffixes_for_a_user() {
+        // 6 个版本后缀 ×（api + notifications）+ 额外 5 个 "-notifications" 变体 = 17
+        assert_eq!(endpoints("alice").len(), 17);
+        assert!(endpoints("alice")
+            .iter()
+            .any(|(n, p, _)| n == "Unity-LicenseClient-alice" && p.ends_with("Unity-LicenseClient-alice.sock")));
+    }
+
+    #[test]
+    fn service_usernames_include_current_user_and_local_users() {
+        let names = service_usernames();
+        let me = user_name();
+        assert!(names.contains(&me), "current user {me} missing from {names:?}");
+        for u in local_users() {
+            assert!(names.contains(&u), "local user {u} missing");
+        }
+        // 去重且排序
+        let mut sorted = names.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted, names);
+    }
 
     #[test]
     fn helpers_parse_versions_and_ioreg() {

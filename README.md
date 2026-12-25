@@ -60,6 +60,14 @@ Enabling registers login auto-start so the service is already listening before H
 > Note: `HKCU\...\Run` only fires on an interactive logon; on headless CI machines start
 > `unifree.exe --service` once (e.g. from the CI job) or host it as a boot task/service.
 
+> **macOS multi-account / CI**: the Unix sockets `/tmp/Unity-LicenseClient-<user>*.sock` are bound for the
+> **current user + every local account (UID ≥ 500) + `extra-users.txt`**, with `0666` permissions so other
+> local accounts can connect, and re-enumerated every 30s. Extra names go in
+> `~/Library/Application Support/UnityHub/fake-guard/extra-users.txt` or
+> `/Library/Application Support/UniFree/extra-users.txt` (one per line, `#` = comment). The LaunchAgent is
+> per-user: a headless CI account should start
+> `/Applications/UniFree.app/Contents/MacOS/unifree --service` once itself.
+
 > Upgrading from 2.x: a "Legacy patch detected" dialog appears on first run.
 > Click "Restore and enable" — it restores patched Unity Hub and editor files,
 > cleans up old directories, then installs the new service. On Windows, restoring

@@ -248,6 +248,20 @@ const VERSION_SUFFIXES = ["", "-1.19.0", "-1.18.0", "-1.18", "-1.17.4", "-1.17"]
 `unifree.exe --service`（CI 任务里起一次即可），或自行用开机计划任务 / Windows 服务托管
 同一个 `--service` 进程。
 
+#### 4.1.2 macOS 多账户（同类问题的 macOS 对齐）
+
+macOS 的端点同样是带用户名的：`/tmp/Unity-LicenseClient-<user><suffix>.sock`。3.0.4 只监听安装者自己的
+用户名，若 Unity 以其他本地账户（CI / Jenkins 等）运行，`LicenseClient-<user>` 同样不存在并回退到真 client。
+对齐 Windows 的做法：
+
+- `macos.rs::local_users()` 用 `getpwent()` 枚举本机本地账户（UID ≥ 500 且 < 65000，排除 `_` 系统账户与 `nobody`）；
+- `service_usernames()` = 当前用户 + 本地账户 + `extra-users.txt`（`~/Library/Application Support/UnityHub/fake-guard/extra-users.txt`
+  与 `/Library/Application Support/UniFree/extra-users.txt`）；
+- 为每个用户名创建 17 个 socket，文件权限 `0666`（connect 需要对 socket 有写权限），主循环每 30 秒重新枚举，
+  新账户自动补建；日志写 `listening users: ...`
+- 限制同 Windows：LaunchAgent 是登录会话按用户触发的，无交互登录的 CI 账户需自己启动一次
+  `unifree --service`。
+
 ### 4.3 清杀真 client
 
 Hub 启动时会先拉起 `WindowsApps\...\UnityLicensingClient_V1\Unity.Licensing.Client.exe`，
