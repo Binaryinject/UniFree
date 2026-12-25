@@ -223,7 +223,7 @@ fn extra_users() -> Vec<String> {
 }
 
 /// 服务应当监听的全部用户名：当前用户 + 本机所有本地用户 + extra-users.txt。
-fn service_usernames() -> Vec<String> {
+pub(super) fn service_usernames() -> Vec<String> {
     let mut set = BTreeSet::new();
     set.insert(user_name());
     for u in local_users() {

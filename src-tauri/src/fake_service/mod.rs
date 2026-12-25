@@ -225,7 +225,54 @@ fn hex32() -> String {
 }
 
 /// 按请求生成应答
+/// 所有应被服务的用户名（当前用户 + 本地账户 + extra-users）。
+fn all_service_users() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::service_usernames()
+    }
+    #[cfg(windows)]
+    {
+        windows::service_usernames()
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        vec![user_name()]
+    }
+}
+
+/// 从端点名解析它属于哪个用户：
+/// `Unity-LicenseClient-<user>[<suffix>]`（api）或 `...-notifications<suffix>`。
+/// 用户名可能含 `-`，所以按已知用户名（最长优先）+ 合法后缀匹配。
+fn endpoint_user(peer_name: &str) -> Option<String> {
+    let rest = peer_name.strip_prefix("Unity-LicenseClient-")?;
+    let mut suffixes: Vec<String> = vec![String::new()];
+    for s in VERSION_SUFFIXES {
+        suffixes.push(s.to_string());
+        suffixes.push(format!("-notifications{s}"));
+        if !s.is_empty() {
+            suffixes.push(format!("{s}-notifications"));
+        }
+    }
+    let mut users = all_service_users();
+    users.sort_by(|a, b| b.len().cmp(&a.len()));
+    for u in users {
+        if let Some(rem) = rest.strip_prefix(&u) {
+            if suffixes.iter().any(|s| s == rem) {
+                return Some(u);
+            }
+        }
+    }
+    None
+}
+
 fn respond(req: &Value) -> Value {
+    respond_for_user(req, None)
+}
+
+/// 与 respond 相同，但握手响应的 `context.EnvironmentUser` 用连接方端点对应的用户，
+/// 而不是服务进程（安装者）的用户名 —— 否则 CI 账户看到的上下文和自身不符。
+fn respond_for_user(req: &Value, peer_user: Option<&str>) -> Value {
     let mtype = req
         .get("messageType")
         .and_then(|v| v.as_str())
@@ -249,11 +296,17 @@ fn respond(req: &Value) -> Value {
                 "<- HandshakeRequest id={id} proto={} -> {proto}",
                 if requested.is_empty() { "?" } else { requested }
             ));
+            let mut ctx = handshake_context();
+            if let Some(u) = peer_user {
+                if let Some(obj) = ctx.as_object_mut() {
+                    obj.insert("EnvironmentUser".to_string(), Value::String(u.to_string()));
+                }
+            }
             json!({
                 "messageType": "HandshakeResponse",
                 "protocolVersion": proto,
                 "sessionId": hex32(),
-                "context": handshake_context(),
+                "context": ctx,
                 "assemblyProductVersion": format!("{proto}.0+4cc3dda"),
                 "machineId": "3oHQC1BVnXMfIok1brrq9pk1CqU=",
                 "correlationId": hex32(),
@@ -399,7 +452,8 @@ pub(super) fn process_frames(
         }
         match serde_json::from_str::<Value>(&text) {
             Ok(req) => {
-                let res = respond(&req);
+                let peer_user = endpoint_user(peer_name);
+                let res = respond_for_user(&req, peer_user.as_deref());
                 match serde_json::to_vec(&res) {
                     Ok(mut payload) => {
                         payload.push(FRAME_SEP);
@@ -422,6 +476,30 @@ pub(super) fn process_frames(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn endpoint_user_is_parsed_from_peer_name() {
+        let me = user_name();
+        assert_eq!(endpoint_user(&format!("Unity-LicenseClient-{me}")), Some(me.clone()));
+        assert_eq!(endpoint_user(&format!("Unity-LicenseClient-{me}-1.19.0")), Some(me.clone()));
+        assert_eq!(endpoint_user(&format!("Unity-LicenseClient-{me}-notifications")), Some(me.clone()));
+        assert_eq!(endpoint_user(&format!("Unity-LicenseClient-{me}-notifications-1.18.0")), Some(me.clone()));
+        assert_eq!(endpoint_user(&format!("Unity-LicenseClient-{me}-1.17-notifications")), Some(me.clone()));
+        assert_eq!(endpoint_user("Unity-LicenseClient-"), None);
+    }
+
+    #[test]
+    fn handshake_context_uses_peer_user() {
+        let req = json!({
+            "messageType": "HandshakeRequest",
+            "protocolVersion": "1.19.0",
+            "id": "0"
+        });
+        let res = respond_for_user(&req, Some("jenkins"));
+        assert_eq!(res["context"]["EnvironmentUser"], "jenkins");
+        let res = respond(&req);
+        assert!(res["context"]["EnvironmentUser"].as_str().is_some());
+    }
 
     #[test]
     fn handshake_echoes_protocol_and_platform_context() {

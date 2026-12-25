@@ -238,6 +238,9 @@ const VERSION_SUFFIXES = ["", "-1.19.0", "-1.18.0", "-1.18", "-1.17.4", "-1.17"]
 - 服务启动时枚举 **当前用户 + `NetUserEnum(FILTER_NORMAL_ACCOUNT)` 返回的所有本地用户 +
   `extra-users.txt` 中列出的用户名**，为每个用户名各建 12 条管道（api + notifications × 6 个后缀）
 - 主循环每 30 秒重新枚举一次，新出现的账户自动补建管道
+- 握手响应的 `context.EnvironmentUser` 按**连接方端点对应的用户名**回填（`endpoint_user()`
+  从端点名解析用户，macOS/Windows 同一逻辑），不再固定回安装者的用户名——否则以 jenkins 身份连上来的
+  Hub/Editor 拿到的上下文与自身采集的不一致
 - Win32 管道传入 SDDL `D:(A;;GA;;;WD)` 安全描述符，允许本机所有账户连接
   （进程仍是 asInvoker / Medium 完整性，不会触发 4.4 的 High IL 问题）
 - `extra-users.txt` 两个位置：`%APPDATA%\UnityHub\fake-guard\extra-users.txt`、
