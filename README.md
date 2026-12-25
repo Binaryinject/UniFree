@@ -1,4 +1,4 @@
-# UniFree 3.0.0
+# UniFree 3.0.4
 
 [English](README.md) | [中文](README_CN.md)
 
@@ -150,6 +150,23 @@ npm run tauri build
 ```
 
 Windows requires the Windows SDK (`winget install Microsoft.WindowsSDK.10.0.26100`).
+
+## Changelog
+
+### 3.0.4
+- **Extended LTS editors supported**: the service now grants the `com.unity.editor.access.xlts` entitlement, so Hub can install Extended LTS editors.
+- Docs: Hub 3.15.4 verification result and the 30s config watchdog.
+
+### 3.0.3
+- The service now re-checks and restores the Hub sign-in / auto-update settings on a 30s watchdog, so flags clobbered by a Hub update or cloud refresh come back automatically (#17).
+
+### 3.0.2
+- Persist `settings.json` (the `hubSettings` layer) so the sign-in bypass also works on Unity Hub 3.15.x (#16).
+
+### 3.0.1
+- macOS: enable ad-hoc bundle signing in the macOS Tauri config and document the Gatekeeper workaround (`xattr -cr`).
+- Windows: skip de-elevation if the desktop shell is already elevated.
+- Removed the leftover `.mimocode` directory.
 
 ## Documentation
 

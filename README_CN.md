@@ -1,4 +1,4 @@
-# UniFree 3.0.0
+# UniFree 3.0.4
 
 [English](README.md) | [中文](README_CN.md)
 
@@ -143,6 +143,23 @@ npm run tauri build
 ```
 
 Windows 需要 Windows SDK（`winget install Microsoft.WindowsSDK.10.0.26100`）。
+
+## 更新日志
+
+### 3.0.4
+- **支持 Extended LTS 编辑器**：服务现在会授予 `com.unity.editor.access.xlts` 授权，Hub 可以正常安装 Extended LTS 编辑器。
+- 文档：补充 Hub 3.15.4 的验证结果与 30 秒配置守护（watchdog）说明。
+
+### 3.0.3
+- 服务会每 30 秒复查并恢复 Hub 的免登录 / 禁用自动更新开关，被 Hub 更新或云端刷新覆盖后会自动写回（#17）。
+
+### 3.0.2
+- 持久化写入 `settings.json`（`hubSettings` 层），修复 Unity Hub 3.15.x 的免登录补丁失效问题（#16）。
+
+### 3.0.1
+- macOS：在 macOS Tauri 配置中启用 ad-hoc 打包签名，并补充 Gatekeeper 的 `xattr -cr` 处理说明。
+- Windows：桌面 shell 已是管理员时跳过降权。
+- 移除遗留的 `.mimocode` 目录。
 
 ## 文档
 
