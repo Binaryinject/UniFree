@@ -1,4 +1,4 @@
-# UniFree 3.0.4
+# UniFree 3.0.5
 
 [English](README.md) | [中文](README_CN.md)
 
@@ -171,6 +171,14 @@ npm run tauri build
 Windows requires the Windows SDK (`winget install Microsoft.WindowsSDK.10.0.26100`).
 
 ## Changelog
+
+### 3.0.5
+- **License service for every local account**: the service now serves all local accounts as well as the current user.
+  - Windows: every local account gets the 12 named pipes (`Unity-LicenseClient-<user><suffix>`), with an explicit Everyone DACL, re-enumerated every 30s (#19).
+  - macOS: every local account (UID 500–65000) gets the 17 Unix sockets, mode `0666`, re-enumerated every 30s.
+  - Extra names can be listed in `extra-users.txt` (`%APPDATA%\UnityHub\fake-guard\extra-users.txt` + `%ProgramData%\UniFree\extra-users.txt` on Windows, `~/Library/Application Support/UnityHub/fake-guard/extra-users.txt` + `/Library/Application Support/UniFree/extra-users.txt` on macOS).
+  - The handshake context now reports the **connecting account** as `EnvironmentUser`, not the service owner.
+  - Fixes batchmode / CI running as another account (e.g. Jenkins): the editor no longer falls back to the real client and fails with "No valid Unity Editor license found".
 
 ### 3.0.4
 - **Extended LTS editors supported**: the service now grants the `com.unity.editor.access.xlts` entitlement, so Hub can install Extended LTS editors.

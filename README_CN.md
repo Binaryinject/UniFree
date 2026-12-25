@@ -1,4 +1,4 @@
-# UniFree 3.0.4
+# UniFree 3.0.5
 
 [English](README.md) | [中文](README_CN.md)
 
@@ -163,6 +163,14 @@ npm run tauri build
 Windows 需要 Windows SDK（`winget install Microsoft.WindowsSDK.10.0.26100`）。
 
 ## 更新日志
+
+### 3.0.5
+- **所有本地账户共用授权服务**：服务现在同时为当前用户和本机全部本地账户提供端点。
+  - Windows：每个本地账户监听 12 条命名管道（`Unity-LicenseClient-<user><suffix>`），显式 Everyone DACL，每 30 秒重枚举（#19）。
+  - macOS：每个本地账户（UID 500–65000）监听 17 个 Unix socket，权限 `0666`，每 30 秒重枚举。
+  - 额外账户写入 `extra-users.txt`（Windows：`%APPDATA%\UnityHub\fake-guard\extra-users.txt` 与 `%ProgramData%\UniFree\extra-users.txt`；macOS：`~/Library/Application Support/UnityHub/fake-guard/extra-users.txt` 与 `/Library/Application Support/UniFree/extra-users.txt`）。
+  - 握手上下文的 `EnvironmentUser` 改为**连接方账户**，不再是服务进程的账户。
+  - 修复以其他账户（如 Jenkins）运行 batchmode / CI 的问题：编辑器不再回退到真 client 并报 "No valid Unity Editor license found"。
 
 ### 3.0.4
 - **支持 Extended LTS 编辑器**：服务现在会授予 `com.unity.editor.access.xlts` 授权，Hub 可以正常安装 Extended LTS 编辑器。
